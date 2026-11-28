@@ -63,6 +63,10 @@ name = "studio_render"
 required-features = ["render-advanced"]
 
 [[test]]
+name = "studio_blocks"
+required-features = ["render-advanced"]
+
+[[test]]
 name = "song"
 required-features = ["render"]
 

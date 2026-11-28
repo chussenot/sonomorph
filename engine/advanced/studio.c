@@ -789,58 +789,63 @@ static void free_score(Score *s)
     free(s->ramps);
 }
 
-/* SONOMORPH: everything one render works in (see st_render_score). */
-typedef struct {
+/* SONOMORPH: a score opened for rendering, a block at a time: everything
+ * one render works in, and where it has got to. One heap block per score
+ * instead of function-level statics, so renders can run on several threads
+ * at once (same sizes, same zeroed start, same arithmetic as BRYX's), and
+ * so that something other than st_render_score can ask for the blocks. */
+struct StStudio {
     Score s;
     Voice voices[MAX_VOICES];
     float ibuf[MAX_INST][2][ST_BLOCK];
     float bbuf[MAX_BUS][2][ST_BLOCK];
     float abuf_in[MAX_AUX][2][ST_BLOCK], abuf_out[MAX_AUX][2][ST_BLOCK];
     float mbuf[2][ST_BLOCK];
-} RenderState;
+    StLimiter lim;
+    int have_lim;
+    float R;               /* the rate, as the arithmetic uses it */
+    int fade;              /* frames a stolen voice fades over */
+    Event *ev;             /* note-ons and note-offs of every pass, sorted */
+    int nev, ei;           /* how many, and the next one due */
+    double len_secs;       /* one pass of the score */
+    long pos;              /* the next frame to render */
+    long total;            /* frames to render in all */
+    long keep_from;        /* frames before the score proper: a loop's
+                            * warm-up passes and the limiter's latency */
+    long keep_frames;      /* the piece and its tail, or the loop */
+    long overlap;          /* a loop's seam, rendered past its end */
+};
 
-int st_render_score(const char *path, int rate, StRender *out, char *err, size_t errlen)
+void st_studio_close(StStudio *st)
 {
-    return st_render_score_lib(path, rate, NULL, out, err, errlen);
+    if (!st) return;
+    if (st->have_lim) st_limiter_free(&st->lim);
+    free(st->ev);
+    free_score(&st->s);
+    free(st);
 }
 
-int st_render_score_lib(const char *path, int rate, const char *library, StRender *out,
-                        char *err, size_t errlen)
+StStudio *st_studio_open(const char *path, int rate, const char *library, char *err, size_t errlen)
 {
-    /* SONOMORPH: the render's state is one heap block per call instead of
-     * function-level statics, so renders can run on several threads at
-     * once. Same sizes, same zeroed start (calloc), same arithmetic. */
-    RenderState *rs = calloc(1, sizeof *rs);
-    if (!rs) {
-        memset(out, 0, sizeof *out);
+    StStudio *st = calloc(1, sizeof *st);
+    if (!st) {
         if (err && errlen) snprintf(err, errlen, "%s: out of memory", path);
-        return -1;
+        return NULL;
     }
-    Score *const sp = &rs->s;
+    Score *const sp = &st->s;
     if (library) snprintf(sp->library, sizeof sp->library, "%s", library);
-    Voice *const voices = rs->voices;
-    float (*const ibuf)[2][ST_BLOCK] = rs->ibuf;
-    float (*const bbuf)[2][ST_BLOCK] = rs->bbuf;
-    float (*const abuf_in)[2][ST_BLOCK] = rs->abuf_in;
-    float (*const abuf_out)[2][ST_BLOCK] = rs->abuf_out;
-    float (*const mbuf)[ST_BLOCK] = rs->mbuf;
-    StLimiter lim;
-    int have_lim = 0, rc = -1;
-    Event *ev = NULL;
-    float *pcm = NULL;
-    float *seam = NULL;   /* a loop's overlap past its end */
 
-    memset(out, 0, sizeof *out);
     sp->err = err;
     sp->errlen = errlen;
     sp->rate = rate > 0 ? rate : ST_DEFAULT_RATE;
     sp->seed = 1;
-    if (parse_file(sp, path, 0)) goto done;
+    if (parse_file(sp, path, 0)) goto fail;
     if (rate > 0) sp->rate = rate;
     if (!sp->ntempo) { sp->tempo_beat[0] = 0; sp->tempo_bpm[0] = 120; sp->ntempo = 1; }
     sort_tempo(sp);
-    if (sp->length <= 0) { fail(sp, path, 0, "missing length", NULL); goto done; }
+    if (sp->length <= 0) { fail(sp, path, 0, "missing length", NULL); goto fail; }
     const float R = (float)sp->rate;
+    st->R = R;
 
     /* Instruments: default bus, sample maps (shared by path). */
     if (!sp->nbus) {
@@ -859,7 +864,7 @@ int st_render_score_lib(const char *path, int rate, const char *library, StRende
         if (!in->set) {
             char e[256];
             in->set = st_sfz_load(in->sfz, e, sizeof e);
-            if (!in->set) { fail(sp, path, 0, "cannot load sample map:", e); goto done; }
+            if (!in->set) { fail(sp, path, 0, "cannot load sample map:", e); goto fail; }
         }
     }
     /* Buses (EQ was set at parse time at the score's rate) and effects. */
@@ -881,21 +886,21 @@ int st_render_score_lib(const char *path, int rate, const char *library, StRende
     for (int a = 0; a < sp->naux; a++) {
         Aux *x = &sp->aux[a];
         if (x->kind == 0) {
-            if (st_reverb_init(&x->rv, R, &x->rp)) { fail(sp, path, 0, "reverb init failed", x->name); goto done; }
+            if (st_reverb_init(&x->rv, R, &x->rp)) { fail(sp, path, 0, "reverb init failed", x->name); goto fail; }
         } else {
             x->dp.time_l = (float)(x->time_beats_l * spb0);
             x->dp.time_r = (float)(x->time_beats_r * spb0);
             float mx = (x->dp.time_l > x->dp.time_r ? x->dp.time_l : x->dp.time_r) * 2.0f + 0.1f;
-            if (st_delay_init(&x->dl, R, &x->dp, mx)) { fail(sp, path, 0, "delay init failed", x->name); goto done; }
+            if (st_delay_init(&x->dl, R, &x->dp, mx)) { fail(sp, path, 0, "delay init failed", x->name); goto fail; }
         }
         x->ready = 1;
     }
     if (sp->has_limit) {
-        if (st_limiter_init(&lim, R, sp->limit_db, 0.005f, 0.08f)) { fail(sp, path, 0, "limiter init failed", NULL); goto done; }
-        have_lim = 1;
+        if (st_limiter_init(&st->lim, R, sp->limit_db, 0.005f, 0.08f)) { fail(sp, path, 0, "limiter init failed", NULL); goto fail; }
+        st->have_lim = 1;
     }
-    int latency = have_lim ? st_limiter_latency(&lim) : 0;
-    const int fade = (int)(0.005 * R) > 1 ? (int)(0.005 * R) : 1; /* a stolen voice's fade */
+    int latency = st->have_lim ? st_limiter_latency(&st->lim) : 0;
+    st->fade = (int)(0.005 * R) > 1 ? (int)(0.005 * R) : 1; /* a stolen voice's fade */
 
     /* The span to render: for a loop, warm-up passes and then the pass
      * that is kept, or the piece and its tail; plus the limiter's latency.
@@ -928,10 +933,9 @@ int st_render_score_lib(const char *path, int rate, const char *library, StRende
 
     /* Events (note-on and note-off) for every pass, sorted. */
     int nev = 0;
-    ev = malloc(sizeof *ev * (size_t)(sp->nnotes * 2 * ev_passes + 1));
-    pcm = calloc((size_t)keep_frames * 2, sizeof *pcm);
-    seam = calloc((size_t)overlap * 2 + 1, sizeof *seam);
-    if (!ev || !pcm || !seam) { fail(sp, path, 0, "out of memory", NULL); goto done; }
+    Event *ev = malloc(sizeof *ev * (size_t)(sp->nnotes * 2 * ev_passes + 1));
+    st->ev = ev;
+    if (!ev) { fail(sp, path, 0, "out of memory", NULL); goto fail; }
     for (int p = 0; p < ev_passes; p++)
         for (int i = 0; i < sp->nnotes; i++) {
             const Note *n = &sp->notes[i];
@@ -948,200 +952,279 @@ int st_render_score_lib(const char *path, int rate, const char *library, StRende
     for (int i = 0; i < nev; i++)
         if (ev[i].on && ev[i].pass == 0) sp->notes[ev[i].note].rr = sp->inst[sp->notes[ev[i].note].inst].rr++;
 
-    int ei = 0;
-    long pos = 0;
-    while (pos < total) {
-        /* Events due now. */
-        while (ei < nev && ev[ei].frame <= pos) {
-            const Event *e = &ev[ei++];
-            const Note *n = &sp->notes[e->note];
-            Inst *in = &sp->inst[n->inst];
-            if (!e->on) {
-                for (int v = 0; v < MAX_VOICES; v++) {
-                    Voice *vc = &voices[v];
-                    if (!vc->active || vc->released || vc->note != e->note || vc->pass != e->pass) continue;
-                    vc->released = 1;
-                    if (in->kind == KIND_SYNTH) st_synth_release(&vc->syn);
-                    else st_sampler_release(&vc->smp);
-                }
-                continue;
-            }
-            /* A mono synth glides into a held note instead of starting one. */
-            if (in->kind == KIND_SYNTH && in->synth.mono) {
-                Voice *held = NULL;
-                for (int v = 0; v < MAX_VOICES; v++)
-                    if (voices[v].active && voices[v].inst == n->inst && !voices[v].released) held = &voices[v];
-                if (held) {
-                    st_synth_legato(&held->syn, n->pitch, n->vel / 127.0f);
-                    held->note = e->note;
-                    held->pass = e->pass;
-                    continue;
-                }
-            }
-            /* Polyphony: past the instrument's limit its oldest voice
-             * (released ones first) is stolen. A stolen voice fades out over
-             * FADE frames in its own slot while the new note takes a free
-             * one, so stealing never clicks; only with no free slot left is
-             * a voice cut outright (the oldest of all). */
-            int count = 0, oldest = -1, oldest_rel = -1, slot = -1;
+
+    st->nev = nev;
+    st->len_secs = len_secs;
+    st->total = total;
+    st->keep_from = keep_from;
+    st->keep_frames = keep_frames;
+    st->overlap = overlap;
+    /* The error buffer is the caller's, and only for the open. */
+    sp->err = NULL;
+    sp->errlen = 0;
+    return st;
+fail:
+    st_studio_close(st);
+    return NULL;
+}
+
+int st_studio_rate(const StStudio *st) { return st->s.rate; }
+int st_studio_is_loop(const StStudio *st) { return st->s.loop; }
+long st_studio_total(const StStudio *st) { return st->total; }
+long st_studio_position(const StStudio *st) { return st->pos; }
+long st_studio_lead_in(const StStudio *st) { return st->keep_from; }
+long st_studio_length(const StStudio *st) { return st->keep_frames; }
+
+int st_studio_block(StStudio *st, const float **left, const float **right)
+{
+    /* The names the render loop has always used. */
+    Score *const sp = &st->s;
+    StStudio *const rs = st;
+    Voice *const voices = st->voices;
+    float (*const ibuf)[2][ST_BLOCK] = st->ibuf;
+    float (*const bbuf)[2][ST_BLOCK] = st->bbuf;
+    float (*const abuf_in)[2][ST_BLOCK] = st->abuf_in;
+    float (*const abuf_out)[2][ST_BLOCK] = st->abuf_out;
+    float (*const mbuf)[ST_BLOCK] = st->mbuf;
+    const Event *const ev = st->ev;
+    const float R = st->R;
+    const int fade = st->fade;
+    const int nev = st->nev;
+    const int have_lim = st->have_lim;
+    const double len_secs = st->len_secs;
+    const long total = st->total;
+    const long pos = st->pos;
+    int ei = st->ei;
+
+    *left = mbuf[0];
+    *right = mbuf[1];
+    if (pos >= total) return 0;
+
+    /* Events due now. */
+    while (ei < nev && ev[ei].frame <= pos) {
+        const Event *e = &ev[ei++];
+        const Note *n = &sp->notes[e->note];
+        Inst *in = &sp->inst[n->inst];
+        if (!e->on) {
             for (int v = 0; v < MAX_VOICES; v++) {
                 Voice *vc = &voices[v];
-                if (!vc->active) { if (slot < 0) slot = v; continue; }
-                if (vc->inst != n->inst || vc->fade_left > 0) continue;
-                count++;
-                if (oldest < 0 || vc->started < voices[oldest].started) oldest = v;
-                if (vc->released && (oldest_rel < 0 || vc->started < voices[oldest_rel].started)) oldest_rel = v;
+                if (!vc->active || vc->released || vc->note != e->note || vc->pass != e->pass) continue;
+                vc->released = 1;
+                if (in->kind == KIND_SYNTH) st_synth_release(&vc->syn);
+                else st_sampler_release(&vc->smp);
             }
-            if (count >= in->poly) {
-                int victim = oldest_rel >= 0 ? oldest_rel : oldest;
-                if (slot >= 0) {
-                    voices[victim].released = 1;
-                    voices[victim].fade_left = fade;
-                } else {
-                    slot = victim;
-                }
-            }
-            if (slot < 0) {
-                for (int v = 0; v < MAX_VOICES; v++)
-                    if (slot < 0 || voices[v].started < voices[slot].started) slot = v;
-            }
-            Voice *vc = &voices[slot];
-            memset(vc, 0, sizeof *vc);
-            vc->inst = n->inst;
-            vc->note = e->note;
-            vc->pass = e->pass;
-            vc->started = pos;
-            uint32_t seed = mix_seed(sp->seed, (uint32_t)e->note); /* the same in every pass */
-            if (in->kind == KIND_SYNTH) {
-                st_synth_start(&vc->syn, &in->synth, R, n->pitch, n->vel / 127.0f, seed);
-                vc->active = 1;
-            } else {
-                vc->active = st_sampler_start(&vc->smp, in->set, &in->samp, R, n->pitch, n->vel, n->rr, seed);
+            continue;
+        }
+        /* A mono synth glides into a held note instead of starting one. */
+        if (in->kind == KIND_SYNTH && in->synth.mono) {
+            Voice *held = NULL;
+            for (int v = 0; v < MAX_VOICES; v++)
+                if (voices[v].active && voices[v].inst == n->inst && !voices[v].released) held = &voices[v];
+            if (held) {
+                st_synth_legato(&held->syn, n->pitch, n->vel / 127.0f);
+                held->note = e->note;
+                held->pass = e->pass;
+                continue;
             }
         }
-
-        long next = ei < nev ? ev[ei].frame : total;
-        int n = (int)((next - pos) < ST_BLOCK ? (next - pos) : ST_BLOCK);
-        if (n <= 0) n = 1;
-        if (pos + n > total) n = (int)(total - pos);
-
-        /* Beats at the block's start and end (passes repeat the score). */
-        double t0 = (double)pos / R, t1 = (double)(pos + n) / R;
-        double pass0 = sp->loop && len_secs > 0.0 ? floor(t0 / len_secs) * len_secs : 0.0;
-        /* seconds -> beats by inverting the tempo map numerically (bisection) */
-        double b0, b1;
-        {
-            double lo = 0, hi = sp->length * 2 + 1e6;
-            double target = t0 - pass0;
-            for (int it = 0; it < 60; it++) { double mid = (lo + hi) / 2; if (beat_secs(sp, mid) < target) lo = mid; else hi = mid; }
-            b0 = lo;
-            lo = 0; hi = sp->length * 2 + 1e6; target = t1 - pass0;
-            for (int it = 0; it < 60; it++) { double mid = (lo + hi) / 2; if (beat_secs(sp, mid) < target) lo = mid; else hi = mid; }
-            b1 = lo;
-        }
-
-        memset(rs->ibuf, 0, sizeof rs->ibuf);
-        memset(rs->bbuf, 0, sizeof rs->bbuf);
-        memset(rs->abuf_in, 0, sizeof rs->abuf_in);
-        memset(rs->abuf_out, 0, sizeof rs->abuf_out);
-        memset(rs->mbuf, 0, sizeof rs->mbuf);
-
-        /* Voices into their instrument. */
+        /* Polyphony: past the instrument's limit its oldest voice
+         * (released ones first) is stolen. A stolen voice fades out over
+         * FADE frames in its own slot while the new note takes a free
+         * one, so stealing never clicks; only with no free slot left is
+         * a voice cut outright (the oldest of all). */
+        int count = 0, oldest = -1, oldest_rel = -1, slot = -1;
         for (int v = 0; v < MAX_VOICES; v++) {
             Voice *vc = &voices[v];
-            if (!vc->active) continue;
-            StVoiceMod mod = {1.0f, 1.0f,
-                              lane(sp, T_INST, vc->inst, P_CUTOFF, b0, 0.0f),
-                              lane(sp, T_INST, vc->inst, P_PITCH, b0, 0.0f)};
-            if (vc->fade_left > 0) {
-                int left = vc->fade_left - n;
-                mod.gain0 = (float)vc->fade_left / (float)fade;
-                mod.gain1 = left > 0 ? (float)left / (float)fade : 0.0f;
-                vc->fade_left = left > 0 ? left : 0;
-                if (left <= 0) vc->active = 0; /* this block is its last */
-            }
-            int alive = sp->inst[vc->inst].kind == KIND_SYNTH
-                ? st_synth_render(&vc->syn, &mod, ibuf[vc->inst][0], ibuf[vc->inst][1], n)
-                : st_sampler_render(&vc->smp, &mod, ibuf[vc->inst][0], ibuf[vc->inst][1], n);
-            if (!alive || !vc->active) {
-                vc->active = 0;
-                vc->fade_left = 0;
+            if (!vc->active) { if (slot < 0) slot = v; continue; }
+            if (vc->inst != n->inst || vc->fade_left > 0) continue;
+            count++;
+            if (oldest < 0 || vc->started < voices[oldest].started) oldest = v;
+            if (vc->released && (oldest_rel < 0 || vc->started < voices[oldest_rel].started)) oldest_rel = v;
+        }
+        if (count >= in->poly) {
+            int victim = oldest_rel >= 0 ? oldest_rel : oldest;
+            if (slot >= 0) {
+                voices[victim].released = 1;
+                voices[victim].fade_left = fade;
+            } else {
+                slot = victim;
             }
         }
-        /* Instruments: gain (with its lane), pan, into the bus and sends. */
-        for (int i = 0; i < sp->ninst; i++) {
-            Inst *in = &sp->inst[i];
-            float g0 = st_db_to_gain(in->gain_db + lane(sp, T_INST, i, P_GAIN, b0, 0.0f));
-            float g1 = st_db_to_gain(in->gain_db + lane(sp, T_INST, i, P_GAIN, b1, 0.0f));
-            float pl, pr;
-            pan_gains(in->pan, &pl, &pr);
-            for (int k = 0; k < n; k++) {
-                float g = g0 + (g1 - g0) * (float)k / (float)n;
-                float l = ibuf[i][0][k] * g * pl, r = ibuf[i][1][k] * g * pr;
-                ibuf[i][0][k] = l;
-                ibuf[i][1][k] = r;
-                bbuf[in->bus][0][k] += l;
-                bbuf[in->bus][1][k] += r;
-                for (int sd = 0; sd < in->nsend; sd++) {
-                    abuf_in[in->sends[sd].aux][0][k] += l * in->sends[sd].gain;
-                    abuf_in[in->sends[sd].aux][1][k] += r * in->sends[sd].gain;
-                }
+        if (slot < 0) {
+            for (int v = 0; v < MAX_VOICES; v++)
+                if (slot < 0 || voices[v].started < voices[slot].started) slot = v;
+        }
+        Voice *vc = &voices[slot];
+        memset(vc, 0, sizeof *vc);
+        vc->inst = n->inst;
+        vc->note = e->note;
+        vc->pass = e->pass;
+        vc->started = pos;
+        uint32_t seed = mix_seed(sp->seed, (uint32_t)e->note); /* the same in every pass */
+        if (in->kind == KIND_SYNTH) {
+            st_synth_start(&vc->syn, &in->synth, R, n->pitch, n->vel / 127.0f, seed);
+            vc->active = 1;
+        } else {
+            vc->active = st_sampler_start(&vc->smp, in->set, &in->samp, R, n->pitch, n->vel, n->rr, seed);
+        }
+    }
+
+    long next = ei < nev ? ev[ei].frame : total;
+    int n = (int)((next - pos) < ST_BLOCK ? (next - pos) : ST_BLOCK);
+    if (n <= 0) n = 1;
+    if (pos + n > total) n = (int)(total - pos);
+
+    /* Beats at the block's start and end (passes repeat the score). */
+    double t0 = (double)pos / R, t1 = (double)(pos + n) / R;
+    double pass0 = sp->loop && len_secs > 0.0 ? floor(t0 / len_secs) * len_secs : 0.0;
+    /* seconds -> beats by inverting the tempo map numerically (bisection) */
+    double b0, b1;
+    {
+        double lo = 0, hi = sp->length * 2 + 1e6;
+        double target = t0 - pass0;
+        for (int it = 0; it < 60; it++) { double mid = (lo + hi) / 2; if (beat_secs(sp, mid) < target) lo = mid; else hi = mid; }
+        b0 = lo;
+        lo = 0; hi = sp->length * 2 + 1e6; target = t1 - pass0;
+        for (int it = 0; it < 60; it++) { double mid = (lo + hi) / 2; if (beat_secs(sp, mid) < target) lo = mid; else hi = mid; }
+        b1 = lo;
+    }
+
+    memset(rs->ibuf, 0, sizeof rs->ibuf);
+    memset(rs->bbuf, 0, sizeof rs->bbuf);
+    memset(rs->abuf_in, 0, sizeof rs->abuf_in);
+    memset(rs->abuf_out, 0, sizeof rs->abuf_out);
+    memset(rs->mbuf, 0, sizeof rs->mbuf);
+
+    /* Voices into their instrument. */
+    for (int v = 0; v < MAX_VOICES; v++) {
+        Voice *vc = &voices[v];
+        if (!vc->active) continue;
+        StVoiceMod mod = {1.0f, 1.0f,
+                          lane(sp, T_INST, vc->inst, P_CUTOFF, b0, 0.0f),
+                          lane(sp, T_INST, vc->inst, P_PITCH, b0, 0.0f)};
+        if (vc->fade_left > 0) {
+            int left = vc->fade_left - n;
+            mod.gain0 = (float)vc->fade_left / (float)fade;
+            mod.gain1 = left > 0 ? (float)left / (float)fade : 0.0f;
+            vc->fade_left = left > 0 ? left : 0;
+            if (left <= 0) vc->active = 0; /* this block is its last */
+        }
+        int alive = sp->inst[vc->inst].kind == KIND_SYNTH
+            ? st_synth_render(&vc->syn, &mod, ibuf[vc->inst][0], ibuf[vc->inst][1], n)
+            : st_sampler_render(&vc->smp, &mod, ibuf[vc->inst][0], ibuf[vc->inst][1], n);
+        if (!alive || !vc->active) {
+            vc->active = 0;
+            vc->fade_left = 0;
+        }
+    }
+    /* Instruments: gain (with its lane), pan, into the bus and sends. */
+    for (int i = 0; i < sp->ninst; i++) {
+        Inst *in = &sp->inst[i];
+        float g0 = st_db_to_gain(in->gain_db + lane(sp, T_INST, i, P_GAIN, b0, 0.0f));
+        float g1 = st_db_to_gain(in->gain_db + lane(sp, T_INST, i, P_GAIN, b1, 0.0f));
+        float pl, pr;
+        pan_gains(in->pan, &pl, &pr);
+        for (int k = 0; k < n; k++) {
+            float g = g0 + (g1 - g0) * (float)k / (float)n;
+            float l = ibuf[i][0][k] * g * pl, r = ibuf[i][1][k] * g * pr;
+            ibuf[i][0][k] = l;
+            ibuf[i][1][k] = r;
+            bbuf[in->bus][0][k] += l;
+            bbuf[in->bus][1][k] += r;
+            for (int sd = 0; sd < in->nsend; sd++) {
+                abuf_in[in->sends[sd].aux][0][k] += l * in->sends[sd].gain;
+                abuf_in[in->sends[sd].aux][1][k] += r * in->sends[sd].gain;
             }
         }
-        /* Buses: EQ, compressor (optionally keyed), gain, sends, master. */
-        for (int b = 0; b < sp->nbus; b++) {
-            Bus *bs = &sp->bus[b];
-            for (int q = 0; q < bs->neq; q++) st_biquad_process(&bs->eq[q], bbuf[b][0], bbuf[b][1], n);
-            if (bs->has_comp)
-                st_comp_process(&bs->comp, bbuf[b][0], bbuf[b][1],
-                                bs->key >= 0 ? ibuf[bs->key][0] : NULL,
-                                bs->key >= 0 ? ibuf[bs->key][1] : NULL, n);
-            float g0 = st_db_to_gain(bs->gain_db + lane(sp, T_BUS, b, P_GAIN, b0, 0.0f));
-            float g1 = st_db_to_gain(bs->gain_db + lane(sp, T_BUS, b, P_GAIN, b1, 0.0f));
-            for (int k = 0; k < n; k++) {
-                float g = g0 + (g1 - g0) * (float)k / (float)n;
-                float l = bbuf[b][0][k] * g, r = bbuf[b][1][k] * g;
-                mbuf[0][k] += l;
-                mbuf[1][k] += r;
-                for (int sd = 0; sd < bs->nsend; sd++) {
-                    abuf_in[bs->sends[sd].aux][0][k] += l * bs->sends[sd].gain;
-                    abuf_in[bs->sends[sd].aux][1][k] += r * bs->sends[sd].gain;
-                }
+    }
+    /* Buses: EQ, compressor (optionally keyed), gain, sends, master. */
+    for (int b = 0; b < sp->nbus; b++) {
+        Bus *bs = &sp->bus[b];
+        for (int q = 0; q < bs->neq; q++) st_biquad_process(&bs->eq[q], bbuf[b][0], bbuf[b][1], n);
+        if (bs->has_comp)
+            st_comp_process(&bs->comp, bbuf[b][0], bbuf[b][1],
+                            bs->key >= 0 ? ibuf[bs->key][0] : NULL,
+                            bs->key >= 0 ? ibuf[bs->key][1] : NULL, n);
+        float g0 = st_db_to_gain(bs->gain_db + lane(sp, T_BUS, b, P_GAIN, b0, 0.0f));
+        float g1 = st_db_to_gain(bs->gain_db + lane(sp, T_BUS, b, P_GAIN, b1, 0.0f));
+        for (int k = 0; k < n; k++) {
+            float g = g0 + (g1 - g0) * (float)k / (float)n;
+            float l = bbuf[b][0][k] * g, r = bbuf[b][1][k] * g;
+            mbuf[0][k] += l;
+            mbuf[1][k] += r;
+            for (int sd = 0; sd < bs->nsend; sd++) {
+                abuf_in[bs->sends[sd].aux][0][k] += l * bs->sends[sd].gain;
+                abuf_in[bs->sends[sd].aux][1][k] += r * bs->sends[sd].gain;
             }
         }
-        /* Aux returns into the master. */
-        for (int a = 0; a < sp->naux; a++) {
-            Aux *x = &sp->aux[a];
-            if (x->kind == 0) st_reverb_process(&x->rv, abuf_in[a][0], abuf_in[a][1], abuf_out[a][0], abuf_out[a][1], n);
-            else st_delay_process(&x->dl, abuf_in[a][0], abuf_in[a][1], abuf_out[a][0], abuf_out[a][1], n);
-            float g0 = st_db_to_gain(x->gain_db + lane(sp, T_AUX, a, P_GAIN, b0, 0.0f));
-            float g1 = st_db_to_gain(x->gain_db + lane(sp, T_AUX, a, P_GAIN, b1, 0.0f));
-            for (int k = 0; k < n; k++) {
-                float g = g0 + (g1 - g0) * (float)k / (float)n;
-                mbuf[0][k] += abuf_out[a][0][k] * g;
-                mbuf[1][k] += abuf_out[a][1][k] * g;
-            }
+    }
+    /* Aux returns into the master. */
+    for (int a = 0; a < sp->naux; a++) {
+        Aux *x = &sp->aux[a];
+        if (x->kind == 0) st_reverb_process(&x->rv, abuf_in[a][0], abuf_in[a][1], abuf_out[a][0], abuf_out[a][1], n);
+        else st_delay_process(&x->dl, abuf_in[a][0], abuf_in[a][1], abuf_out[a][0], abuf_out[a][1], n);
+        float g0 = st_db_to_gain(x->gain_db + lane(sp, T_AUX, a, P_GAIN, b0, 0.0f));
+        float g1 = st_db_to_gain(x->gain_db + lane(sp, T_AUX, a, P_GAIN, b1, 0.0f));
+        for (int k = 0; k < n; k++) {
+            float g = g0 + (g1 - g0) * (float)k / (float)n;
+            mbuf[0][k] += abuf_out[a][0][k] * g;
+            mbuf[1][k] += abuf_out[a][1][k] * g;
         }
-        /* Master. */
-        {
-            float g0 = st_db_to_gain(sp->master_gain_db + lane(sp, T_MASTER, 0, P_GAIN, b0, 0.0f));
-            float g1 = st_db_to_gain(sp->master_gain_db + lane(sp, T_MASTER, 0, P_GAIN, b1, 0.0f));
-            for (int k = 0; k < n; k++) {
-                float g = g0 + (g1 - g0) * (float)k / (float)n;
-                mbuf[0][k] *= g;
-                mbuf[1][k] *= g;
-            }
-            if (sp->master_has_comp) st_comp_process(&sp->master_comp, mbuf[0], mbuf[1], NULL, NULL, n);
-            if (have_lim) st_limiter_process(&lim, mbuf[0], mbuf[1], n);
+    }
+    /* Master. */
+    {
+        float g0 = st_db_to_gain(sp->master_gain_db + lane(sp, T_MASTER, 0, P_GAIN, b0, 0.0f));
+        float g1 = st_db_to_gain(sp->master_gain_db + lane(sp, T_MASTER, 0, P_GAIN, b1, 0.0f));
+        for (int k = 0; k < n; k++) {
+            float g = g0 + (g1 - g0) * (float)k / (float)n;
+            mbuf[0][k] *= g;
+            mbuf[1][k] *= g;
         }
+        if (sp->master_has_comp) st_comp_process(&sp->master_comp, mbuf[0], mbuf[1], NULL, NULL, n);
+        if (have_lim) st_limiter_process(&st->lim, mbuf[0], mbuf[1], n);
+    }
+    st->ei = ei;
+    st->pos = pos + n;
+    return n;
+}
+
+int st_render_score(const char *path, int rate, StRender *out, char *err, size_t errlen)
+{
+    return st_render_score_lib(path, rate, NULL, out, err, errlen);
+}
+
+/* SONOMORPH: the offline render is the block render run to its end. What
+ * is only an offline matter stays here: dropping the lead-in, keeping the
+ * piece, and a loop's seam. */
+int st_render_score_lib(const char *path, int rate, const char *library, StRender *out,
+                        char *err, size_t errlen)
+{
+    int rc = -1;
+    float *pcm = NULL;
+    float *seam = NULL;   /* a loop's overlap past its end */
+
+    memset(out, 0, sizeof *out);
+    StStudio *st = st_studio_open(path, rate, library, err, errlen);
+    if (!st) return -1;
+    const long keep_from = st->keep_from, keep_frames = st->keep_frames, overlap = st->overlap;
+    pcm = calloc((size_t)keep_frames * 2, sizeof *pcm);
+    seam = calloc((size_t)overlap * 2 + 1, sizeof *seam);
+    if (!pcm || !seam) {
+        if (err && errlen) snprintf(err, errlen, "%s:0: out of memory", path);
+        goto done;
+    }
+    const float *l, *r;
+    for (;;) {
+        const long pos = st->pos;
+        const int n = st_studio_block(st, &l, &r);
+        if (n <= 0) break;
         for (int k = 0; k < n; k++) {
             long f = pos + k - keep_from;
             if (f < 0) continue;
             float *dst = f < keep_frames ? &pcm[f * 2] : &seam[(f - keep_frames) * 2];
-            dst[0] = mbuf[0][k];
-            dst[1] = mbuf[1][k];
+            dst[0] = l[k];
+            dst[1] = r[k];
         }
-        pos += n;
     }
     /* The seam: the kept pass's start fades in under the true continuation
      * of its end. Both hold the same notes (every pass plays the same
@@ -1154,17 +1237,14 @@ int st_render_score_lib(const char *path, int rate, const char *library, StRende
 
     out->frames = pcm;
     out->frame_count = (int)keep_frames;
-    out->rate = sp->rate;
-    out->loop = sp->loop;
+    out->rate = st->s.rate;
+    out->loop = st->s.loop;
     pcm = NULL;
     rc = 0;
 done:
-    if (have_lim) st_limiter_free(&lim);
-    free(ev);
     free(pcm);
     free(seam);
-    free_score(sp);
-    free(rs);
+    st_studio_close(st);
     return rc;
 }
 

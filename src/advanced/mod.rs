@@ -29,6 +29,8 @@ pub mod qoa;
 #[cfg(feature = "render-advanced")]
 mod render;
 mod stream;
+#[cfg(feature = "render-advanced")]
+mod studio;
 
 pub use crate::chip8::{Command, MixerConfig};
 #[cfg(feature = "output")]
@@ -39,3 +41,5 @@ pub use mixer::{Clip, Mixer, Sound};
 pub use output::Output;
 #[cfg(feature = "render-advanced")]
 pub use render::{render_score, render_score_with, Render, RenderError, LIBRARY};
+#[cfg(feature = "render-advanced")]
+pub use studio::{Studio, BLOCK_FRAMES};
