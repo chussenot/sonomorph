@@ -16,6 +16,7 @@ play; effects go the chip8 way, as mono mu-law pitched by playback rate.
 |---|---|---|---|
 | Render (build time, `render-advanced`) | `advanced::render_score(path, rate)` | `Render`: float stereo | Deterministic on a machine: every voice's randomness comes from the score's `seed`. Across machines the last bits of a float can differ (libm is chosen per CPU), so cache renders per machine, as a build's `OUT_DIR` does. Reentrant: render on as many threads as there are scores. |
 | Render a block at a time (`render-advanced`) | `advanced::Studio::open(path, rate)`, then `next_block()` | Left and right, up to 32 frames | The same samples as `render_score`, bit for bit, as they are made. After `open`, no allocation, no lock, no file: callable from an audio callback. |
+| Play it live (`render-advanced`) | `advanced::Studio::open_live(path, rate)`, `advanced::live(studio, capacity)` | A `LiveControl` to send notes and parameters, a `LivePlayer` to render | Notes start within a block (under a millisecond). No allocation while playing. The same performance renders the same samples. |
 | Store music | `Render::to_qoa()` | QOA bytes | 16-bit TPDF dither from a fixed seed, then QOA (about 3.2 bits a sample). A loop's predictor is warmed on its own end, so the wrap does not click. |
 | Store an effect | `render_score(path, Some(44_100))`, `Render::to_s16()`, `advanced::fold_effect`, `chip8::mulaw::encode` | mu-law bytes at 22,050 Hz | Rendered at twice the effect rate, folded to mono behind a 63-tap anti-alias filter. |
 | Play (run time) | `advanced::Mixer`, `advanced::Output` (`output`) | interleaved `f32` frames | QOA decoded a slice at a time and resampled with a cubic. No allocation and no lock on the callback's path. |
@@ -52,9 +53,45 @@ itself:
 | `length()` | The piece and its `tail`, or one pass of a loop | keeps them |
 | after that | A loop's seam: a tenth of a second | crossfades it into the start |
 
-This is the studio as a stream, not yet as an instrument: the notes are
-still the score's. Notes and parameters from outside (a keyboard, a
-control surface) are the next step, and this is what it stands on.
+## Playing it
+
+A score opened with `Studio::open_live` is a rig: its instruments, buses
+and effects, waiting to be played. It needs no `length` and never ends.
+If it holds notes, they play once from the start, as a backing.
+
+```rust,ignore
+use sonomorph::advanced::{live, LiveEvent, Param, Studio, Target, TargetKind};
+
+let studio = Studio::open_live("rig.score", Some(device_rate))?;
+let bass = studio.find(TargetKind::Instrument, "band_bass").unwrap();
+let Target::Instrument(bass_index) = bass else { unreachable!() };
+let (control, mut player) = live(studio, 1024);
+
+// On the audio thread, for every buffer the device asks for:
+player.render(&mut buffer, channels);
+
+// On any other thread, whenever something is played:
+control.send(LiveEvent::NoteOn { instrument: bass_index, pitch: 33.0, velocity: 110 })?;
+control.send(LiveEvent::Set { target: bass, param: Param::Cutoff, value: 1.5 })?;
+control.send(LiveEvent::NoteOff { instrument: bass_index, pitch: 33.0 })?;
+```
+
+| | |
+|---|---|
+| Notes | `NoteOn` and `NoteOff` by instrument and pitch (a MIDI number, fractional if wanted), velocity 1 to 127. Polyphony, voice stealing and `mono=1` legato are the score's. A mono instrument answers to the pitch it was last given. |
+| Parameters | The three a `ramp` automates, as an offset added to the score's value: `Gain` in dB (instrument, bus, aux, master), `Cutoff` in octaves and `Pitch` in cents (instruments). A change arrives over about 8 ms, so a turned knob does not step. |
+| Timing | Events are taken before each block of at most 32 frames, whatever the device's buffer size. |
+| The queue | Bounded, allocated once. `send` never blocks: a full queue returns `QueueFull` and the event is not delivered. |
+| Mistakes | An event the studio cannot honour (no such instrument, a value out of range) is dropped and counted in `LivePlayer::refused`. |
+| Determinism | The same events at the same block positions render the same samples. |
+
+Not there yet: the rest of a patch (resonance, envelope times, LFOs),
+pan and send levels cannot be moved while playing; `LivePlayer` is not
+wired to `Output`, so a program brings its own audio callback; and there
+is no measurement of the worst case on an audio thread.
+
+To play without threads, call `Studio::note_on`, `note_off` and `set`
+between calls to `next_block`.
 
 ## The library
 

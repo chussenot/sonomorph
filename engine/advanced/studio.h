@@ -215,6 +215,45 @@ void st_studio_close(StStudio *st);
  * allocate, lock or read a file. */
 int st_studio_block(StStudio *st, const float **left, const float **right);
 
+/* ------------------------------------------------------------------ */
+/* SONOMORPH: playing the studio from outside.                          */
+
+/* What a name or a parameter belongs to, and the parameters there are:
+ * the three a `ramp` line automates. */
+enum { ST_TARGET_INST = 0, ST_TARGET_BUS, ST_TARGET_AUX, ST_TARGET_MASTER };
+enum { ST_PARAM_GAIN = 0, ST_PARAM_CUTOFF, ST_PARAM_PITCH };
+
+/* Open a .score to be played: its instruments, buses and effects are the
+ * rig. It needs no `length`, never ends (st_studio_block always returns a
+ * block) and does not loop; the notes it holds, if any, play once from the
+ * start, as a backing. The functions below then play it.
+ *
+ * They are not thread-safe: call them from the thread that calls
+ * st_studio_block, between blocks. None allocates, locks or reads a file.
+ * On a studio opened with st_studio_open they do nothing and return -1. */
+StStudio *st_studio_open_live(const char *path, int rate, const char *library, char *err, size_t errlen);
+
+/* The instruments, buses and aux returns, by name. */
+int st_studio_count(const StStudio *st, int target);
+const char *st_studio_name(const StStudio *st, int target, int index);
+int st_studio_find(const StStudio *st, int target, const char *name);   /* -1: none */
+
+/* Start a note now (at the next block): pitch 0..127, may be fractional;
+ * velocity 1..127. 0, or -1 for a bad argument. Polyphony, voice stealing
+ * and a mono instrument's legato are the score's. */
+int st_studio_note_on(StStudio *st, int inst, float pitch, int velocity);
+/* Release the live notes of that pitch on that instrument: how many. A
+ * mono instrument answers to the pitch it was last given. */
+int st_studio_note_off(StStudio *st, int inst, float pitch);
+/* Release every live note. */
+void st_studio_all_off(StStudio *st);
+
+/* Move a parameter: an offset added to what the score says, as a `ramp`
+ * would add it. Gain in dB (any target); cutoff in octaves and pitch in
+ * cents (instruments). It gets there over a few milliseconds. 0, or -1
+ * for a bad argument. */
+int st_studio_set(StStudio *st, int target, int index, int param, float value);
+
 int st_studio_rate(const StStudio *st);
 int st_studio_is_loop(const StStudio *st);
 /* Frames st_studio_block renders in all, and how many it has rendered. */

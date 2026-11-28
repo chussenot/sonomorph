@@ -67,6 +67,10 @@ name = "studio_blocks"
 required-features = ["render-advanced"]
 
 [[test]]
+name = "studio_live"
+required-features = ["render-advanced"]
+
+[[test]]
 name = "song"
 required-features = ["render"]
 

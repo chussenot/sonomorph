@@ -29,7 +29,31 @@ mod ffi {
             err: *mut c_char,
             errlen: usize,
         ) -> *mut StStudio;
+        pub fn st_studio_open_live(
+            path: *const c_char,
+            rate: c_int,
+            library: *const c_char,
+            err: *mut c_char,
+            errlen: usize,
+        ) -> *mut StStudio;
         pub fn st_studio_close(st: *mut StStudio);
+        pub fn st_studio_count(st: *const StStudio, target: c_int) -> c_int;
+        pub fn st_studio_name(st: *const StStudio, target: c_int, index: c_int) -> *const c_char;
+        pub fn st_studio_note_on(
+            st: *mut StStudio,
+            inst: c_int,
+            pitch: f32,
+            velocity: c_int,
+        ) -> c_int;
+        pub fn st_studio_note_off(st: *mut StStudio, inst: c_int, pitch: f32) -> c_int;
+        pub fn st_studio_all_off(st: *mut StStudio);
+        pub fn st_studio_set(
+            st: *mut StStudio,
+            target: c_int,
+            index: c_int,
+            param: c_int,
+            value: f32,
+        ) -> c_int;
         pub fn st_studio_block(
             st: *mut StStudio,
             left: *mut *const f32,
@@ -43,6 +67,69 @@ mod ffi {
         pub fn st_studio_length(st: *const StStudio) -> c_long;
     }
 }
+
+/// What a name or a parameter belongs to: an instrument, a bus, an aux
+/// return (each by its place in the score, as [`Studio::find`] gives it),
+/// or the master.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Target {
+    /// An `inst` of the score.
+    Instrument(u8),
+    /// A `bus`.
+    Bus(u8),
+    /// An `aux` return.
+    Aux(u8),
+    /// The master.
+    Master,
+}
+
+/// A kind of [`Target`], to look names up in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TargetKind {
+    /// Instruments.
+    Instrument,
+    /// Buses.
+    Bus,
+    /// Aux returns.
+    Aux,
+}
+
+impl Target {
+    fn raw(self) -> (c_int, c_int) {
+        match self {
+            Target::Instrument(i) => (0, c_int::from(i)),
+            Target::Bus(i) => (1, c_int::from(i)),
+            Target::Aux(i) => (2, c_int::from(i)),
+            Target::Master => (3, 0),
+        }
+    }
+}
+
+/// A parameter that can be moved while the studio plays: the three a
+/// `ramp` line automates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Param {
+    /// Level, in dB. Every target has it.
+    Gain,
+    /// Filter cutoff, in octaves. Instruments only.
+    Cutoff,
+    /// Pitch, in cents. Instruments only.
+    Pitch,
+}
+
+/// A note or a parameter change was refused: the studio is not live, the
+/// target does not exist or has no such parameter, or a value is out of
+/// range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the studio refused: not live, no such target or parameter, or out of range")
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// A score opened in the studio, rendered a block at a time.
 ///
@@ -71,6 +158,7 @@ mod ffi {
 #[derive(Debug)]
 pub struct Studio {
     raw: NonNull<StStudio>,
+    live: bool,
 }
 
 // SAFETY: the studio's state is one heap block with no thread affinity and
@@ -101,6 +189,60 @@ impl Studio {
         rate: Option<u32>,
         library: Option<&Path>,
     ) -> Result<Self, RenderError> {
+        Self::open_as(path, rate, library, false)
+    }
+
+    /// Opens the score at `path` to be played: its instruments, buses and
+    /// effects are the rig, and [`note_on`](Self::note_on),
+    /// [`note_off`](Self::note_off) and [`set`](Self::set) play it.
+    ///
+    /// A live studio needs no `length`, never ends
+    /// ([`next_block`](Self::next_block) is always `Some`) and does not
+    /// loop. The notes the score holds, if any, play once from the start,
+    /// under the player's.
+    ///
+    /// ```no_run
+    /// use sonomorph::advanced::{Param, Studio, Target, TargetKind};
+    ///
+    /// let mut studio = Studio::open_live("rig.score", None)?;
+    /// let bass = studio.find(TargetKind::Instrument, "band_bass").expect("in the rig");
+    /// let Target::Instrument(bass_index) = bass else { unreachable!() };
+    /// studio.note_on(bass_index, 33.0, 110)?;       // A1
+    /// studio.set(bass, Param::Cutoff, 1.5)?;        // open the filter
+    /// let (left, _right) = studio.next_block().expect("a live studio never ends");
+    /// # let _ = left;
+    /// studio.note_off(bass_index, 33.0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`render_score`](super::render_score), but for a missing
+    /// `length`.
+    pub fn open_live(path: impl AsRef<Path>, rate: Option<u32>) -> Result<Self, RenderError> {
+        Self::open_as(path, rate, Some(Path::new(LIBRARY)), true)
+    }
+
+    /// As [`open_live`](Self::open_live), with `library` the directory
+    /// `@library/` paths resolve against (`None`: no library).
+    ///
+    /// # Errors
+    ///
+    /// As [`open_live`](Self::open_live).
+    pub fn open_live_with(
+        path: impl AsRef<Path>,
+        rate: Option<u32>,
+        library: Option<&Path>,
+    ) -> Result<Self, RenderError> {
+        Self::open_as(path, rate, library, true)
+    }
+
+    fn open_as(
+        path: impl AsRef<Path>,
+        rate: Option<u32>,
+        library: Option<&Path>,
+        live: bool,
+    ) -> Result<Self, RenderError> {
         let path = path.as_ref();
         let rate = match rate {
             None => 0,
@@ -119,8 +261,13 @@ impl Studio {
         let mut err = [0 as c_char; 512];
         // SAFETY: every pointer is valid for the call; `err` is a buffer of
         // the length given.
+        let open = if live {
+            ffi::st_studio_open_live
+        } else {
+            ffi::st_studio_open
+        };
         let raw = unsafe {
-            ffi::st_studio_open(
+            open(
                 c_path.as_ptr(),
                 rate,
                 c_library.as_ref().map_or(std::ptr::null(), |l| l.as_ptr()),
@@ -128,18 +275,20 @@ impl Studio {
                 err.len(),
             )
         };
-        NonNull::new(raw).map(|raw| Studio { raw }).ok_or_else(|| {
-            // SAFETY: the studio writes a NUL-terminated message on failure,
-            // and the buffer started zeroed.
-            let why = unsafe { CStr::from_ptr(err.as_ptr()) }
-                .to_string_lossy()
-                .into_owned();
-            RenderError::Score(if why.is_empty() {
-                format!("{}: the studio could not open it", path.display())
-            } else {
-                why
+        NonNull::new(raw)
+            .map(|raw| Studio { raw, live })
+            .ok_or_else(|| {
+                // SAFETY: the studio writes a NUL-terminated message on failure,
+                // and the buffer started zeroed.
+                let why = unsafe { CStr::from_ptr(err.as_ptr()) }
+                    .to_string_lossy()
+                    .into_owned();
+                RenderError::Score(if why.is_empty() {
+                    format!("{}: the studio could not open it", path.display())
+                } else {
+                    why
+                })
             })
-        })
     }
 
     /// Renders the next block: the left and the right channel, 1 to
@@ -166,10 +315,107 @@ impl Studio {
         })
     }
 
+    /// The names of the score's instruments, buses or aux returns, in
+    /// order: a name's place is its index in a [`Target`].
+    pub fn names(&self, kind: TargetKind) -> Vec<String> {
+        let target = kind as c_int;
+        // SAFETY: `raw` is a live studio.
+        let count = unsafe { ffi::st_studio_count(self.raw.as_ptr(), target) };
+        (0..count)
+            .map(|index| {
+                // SAFETY: `index` is below the count, so the studio returns
+                // a NUL-terminated name inside its own state.
+                unsafe { CStr::from_ptr(ffi::st_studio_name(self.raw.as_ptr(), target, index)) }
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect()
+    }
+
+    /// The instrument, bus or aux return of that name.
+    pub fn find(&self, kind: TargetKind, name: &str) -> Option<Target> {
+        let index = self.names(kind).iter().position(|n| n == name)?;
+        let index = u8::try_from(index).ok()?;
+        Some(match kind {
+            TargetKind::Instrument => Target::Instrument(index),
+            TargetKind::Bus => Target::Bus(index),
+            TargetKind::Aux => Target::Aux(index),
+        })
+    }
+
+    /// Starts a note on an instrument, from the next block: `pitch` is a
+    /// MIDI note number, 0 to 127, and may be fractional; `velocity` is 1
+    /// to 127. Polyphony, voice stealing and a mono instrument's legato
+    /// are the score's. Does not allocate.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused`] when the studio is not live, there is no such
+    /// instrument, or the pitch or velocity is out of range.
+    pub fn note_on(&mut self, instrument: u8, pitch: f32, velocity: u8) -> Result<(), Refused> {
+        // SAFETY: `raw` is a live studio; the studio checks every argument.
+        let status = unsafe {
+            ffi::st_studio_note_on(
+                self.raw.as_ptr(),
+                c_int::from(instrument),
+                pitch,
+                c_int::from(velocity),
+            )
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(Refused)
+        }
+    }
+
+    /// Releases the live notes of that pitch on that instrument, and says
+    /// how many there were. A mono instrument answers to the pitch it was
+    /// last given.
+    pub fn note_off(&mut self, instrument: u8, pitch: f32) -> usize {
+        // SAFETY: as `note_on`.
+        let found =
+            unsafe { ffi::st_studio_note_off(self.raw.as_ptr(), c_int::from(instrument), pitch) };
+        usize::try_from(found).unwrap_or(0)
+    }
+
+    /// Releases every live note.
+    pub fn all_notes_off(&mut self) {
+        // SAFETY: `raw` is a live studio.
+        unsafe { ffi::st_studio_all_off(self.raw.as_ptr()) };
+    }
+
+    /// Moves a parameter: an offset added to what the score says, as a
+    /// `ramp` line would add it ([`Param`] gives the units). It gets there
+    /// over a few milliseconds, so a turned knob does not step.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused`] when the studio is not live, the target does not exist
+    /// or has no such parameter (cutoff and pitch are an instrument's), or
+    /// the value is not a number within a million of zero.
+    pub fn set(&mut self, target: Target, param: Param, value: f32) -> Result<(), Refused> {
+        let (kind, index) = target.raw();
+        // SAFETY: `raw` is a live studio; the studio checks every argument.
+        let status =
+            unsafe { ffi::st_studio_set(self.raw.as_ptr(), kind, index, param as c_int, value) };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(Refused)
+        }
+    }
+
     /// The rate the blocks are rendered at, in Hz.
     pub fn sample_rate(&self) -> u32 {
         // SAFETY: `raw` is a live studio (as in every getter below).
         u32::try_from(unsafe { ffi::st_studio_rate(self.raw.as_ptr()) }).unwrap_or(0)
+    }
+
+    /// Whether the studio was opened to be played
+    /// ([`open_live`](Self::open_live)).
+    pub fn is_live(&self) -> bool {
+        self.live
     }
 
     /// Whether the score is a loop (`loop on`).
