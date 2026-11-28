@@ -9,6 +9,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- More of a live studio can be moved: an instrument's pan; a synth's
+  resonance, both envelopes, filter envelope depth, drive, sub, noise,
+  pulse width, both LFOs and glide; a sampled instrument's envelope; and
+  the level of any send the score declared (`Studio::set_send`,
+  `LiveEvent::SetSend`). `Param` grows from 3 to 27 and is now
+  `#[non_exhaustive]`. In C: the `ST_PARAM_*` list and
+  `st_studio_set_send`. Offline renders are unchanged, byte for byte.
+- `LivePlayer::tap` and `LiveOutput::open_tapped`: a `LiveTap` that
+  receives every block the studio renders, to record a performance.
+  `examples/live.rs` takes `--record <out.wav>`; `examples/live_offline.rs`
+  plays the same eight bars into a file with no audio device.
 - `advanced::LiveOutput` (`render-advanced` and `output` together): a rig
   playing on the default audio device, with `send`, `control`, `find` and
   `latency_frames`. `examples/live.rs` plays eight bars with it, every

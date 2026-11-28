@@ -9,3 +9,6 @@ inst sine synth bus=keys wave=sine attack=0.005 decay=0 sustain=1 release=0.02
 inst saw synth bus=keys wave=saw filter=lp cutoff=300 res=0.1 keytrack=0 attack=0.005 decay=0 sustain=1 release=0.02
 inst mono synth wave=sine mono=1 glide=0.005 attack=0.005 decay=0 sustain=1 release=0.02
 inst violin sfz=@library/samples/violins_sus.sfz attack=0.05 release=0.2
+# A send to move: declared low, so that it can be opened.
+aux hall reverb preset=hall
+inst wet synth wave=sine send=hall:-40 attack=0.005 decay=0 sustain=1 release=0.02

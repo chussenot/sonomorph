@@ -218,10 +218,25 @@ int st_studio_block(StStudio *st, const float **left, const float **right);
 /* ------------------------------------------------------------------ */
 /* SONOMORPH: playing the studio from outside.                          */
 
-/* What a name or a parameter belongs to, and the parameters there are:
- * the three a `ramp` line automates. */
+/* What a name or a parameter belongs to, and the parameters there are.
+ * The first three are the ones a `ramp` line automates. The rest are an
+ * instrument's only: its pan, and values of its patch, each in the unit
+ * its patch key is written in (docs/advanced.md) and held to that key's
+ * range. A sampled instrument has pan and the four envelope times. */
 enum { ST_TARGET_INST = 0, ST_TARGET_BUS, ST_TARGET_AUX, ST_TARGET_MASTER };
-enum { ST_PARAM_GAIN = 0, ST_PARAM_CUTOFF, ST_PARAM_PITCH };
+enum {
+    ST_PARAM_GAIN = 0, ST_PARAM_CUTOFF, ST_PARAM_PITCH,
+    ST_PARAM_PAN,
+    ST_PARAM_RES,
+    ST_PARAM_ATTACK, ST_PARAM_DECAY, ST_PARAM_SUSTAIN, ST_PARAM_RELEASE,
+    ST_PARAM_FENV,
+    ST_PARAM_FATTACK, ST_PARAM_FDECAY, ST_PARAM_FSUSTAIN, ST_PARAM_FRELEASE,
+    ST_PARAM_DRIVE, ST_PARAM_SUB, ST_PARAM_NOISE, ST_PARAM_PW,
+    ST_PARAM_LFO1_RATE, ST_PARAM_LFO1_PITCH, ST_PARAM_LFO1_CUTOFF, ST_PARAM_LFO1_AMP,
+    ST_PARAM_LFO2_RATE, ST_PARAM_LFO2_PITCH, ST_PARAM_LFO2_CUTOFF, ST_PARAM_LFO2_AMP,
+    ST_PARAM_GLIDE,
+    ST_PARAM_COUNT
+};
 
 /* Open a .score to be played: its instruments, buses and effects are the
  * rig. It needs no `length`, never ends (st_studio_block always returns a
@@ -250,9 +265,18 @@ void st_studio_all_off(StStudio *st);
 
 /* Move a parameter: an offset added to what the score says, as a `ramp`
  * would add it. Gain in dB (any target); cutoff in octaves and pitch in
- * cents (instruments). It gets there over a few milliseconds. 0, or -1
- * for a bad argument. */
+ * cents (instruments); pan and the patch values as the enum says. It gets
+ * there over a few milliseconds. 0, or -1 for a bad argument, which
+ * includes a parameter the instrument's kind does not have.
+ *
+ * A synth's voices read its patch as they sound, so a moved value is
+ * heard on the notes already held. A sampled instrument's envelope is
+ * taken when a note starts: a move is heard from the next note. */
 int st_studio_set(StStudio *st, int target, int index, int param, float value);
+/* Move a send's level: dB added to the level the score gave it, from an
+ * instrument or a bus to an aux. -1 where the score has no such send: a
+ * rig that wants one to open up declares it, however low. */
+int st_studio_set_send(StStudio *st, int target, int index, int aux, float db);
 
 int st_studio_rate(const StStudio *st);
 int st_studio_is_loop(const StStudio *st);

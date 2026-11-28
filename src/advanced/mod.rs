@@ -41,7 +41,7 @@ pub use crate::chip8::{Command, MixerConfig};
 pub use crate::device::OutputError;
 pub use effect::fold_effect;
 #[cfg(feature = "render-advanced")]
-pub use live::{live, LiveControl, LiveEvent, LivePlayer, QueueFull};
+pub use live::{live, LiveControl, LiveEvent, LivePlayer, LiveTap, QueueFull};
 #[cfg(all(feature = "render-advanced", feature = "output"))]
 pub use live_output::{LiveOutput, LiveOutputError};
 pub use mixer::{Clip, Mixer, Sound};

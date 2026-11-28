@@ -54,6 +54,13 @@ mod ffi {
             param: c_int,
             value: f32,
         ) -> c_int;
+        pub fn st_studio_set_send(
+            st: *mut StStudio,
+            target: c_int,
+            index: c_int,
+            aux: c_int,
+            db: f32,
+        ) -> c_int;
         pub fn st_studio_block(
             st: *mut StStudio,
             left: *mut *const f32,
@@ -118,16 +125,107 @@ impl Target {
     }
 }
 
-/// A parameter that can be moved while the studio plays: the three a
-/// `ramp` line automates.
+/// A parameter that can be moved while the studio plays.
+///
+/// Every value is an offset, added to what the score wrote. The first
+/// three are the ones a `ramp` line automates. The rest are an
+/// instrument's: its pan, and values of its patch, each in the unit of its
+/// patch key (`docs/advanced.md`) and held to that key's range.
+///
+/// A synth's voices read their patch as they sound, so a move is heard on
+/// the notes already held. A sampled instrument has only pan and the four
+/// envelope values, and its envelope is taken when a note starts: a move
+/// is heard from the next note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Param {
     /// Level, in dB. Every target has it.
     Gain,
-    /// Filter cutoff, in octaves. Instruments only.
+    /// Filter cutoff, in octaves.
     Cutoff,
-    /// Pitch, in cents. Instruments only.
+    /// Pitch, in cents.
     Pitch,
+    /// Stereo position: -1 left to 1 right in all, after the offset.
+    Pan,
+    /// Filter resonance (`res`), 0 to 1.
+    Resonance,
+    /// Amplitude envelope attack, in seconds.
+    Attack,
+    /// Amplitude envelope decay, in seconds.
+    Decay,
+    /// Amplitude envelope sustain level, 0 to 1.
+    Sustain,
+    /// Amplitude envelope release, in seconds.
+    Release,
+    /// Filter envelope depth (`fenv`), in octaves.
+    FilterEnv,
+    /// Filter envelope attack (`fattack`), in seconds.
+    FilterAttack,
+    /// Filter envelope decay (`fdecay`), in seconds.
+    FilterDecay,
+    /// Filter envelope sustain (`fsustain`), 0 to 1.
+    FilterSustain,
+    /// Filter envelope release (`frelease`), in seconds.
+    FilterRelease,
+    /// Saturation before the filter (`drive`), 0 to 1.
+    Drive,
+    /// The sine an octave down (`sub`), 0 to 1.
+    Sub,
+    /// White noise (`noise`), 0 to 1.
+    Noise,
+    /// Pulse width (`pw`), 0.05 to 0.95.
+    PulseWidth,
+    /// LFO 1's rate, in Hz.
+    Lfo1Rate,
+    /// LFO 1 to pitch (`lfo1_pitch`), in cents.
+    Lfo1Pitch,
+    /// LFO 1 to cutoff (`lfo1_cutoff`), in octaves.
+    Lfo1Cutoff,
+    /// LFO 1 to level (`lfo1_amp`), 0 to 1.
+    Lfo1Amp,
+    /// LFO 2's rate, in Hz.
+    Lfo2Rate,
+    /// LFO 2 to pitch, in cents.
+    Lfo2Pitch,
+    /// LFO 2 to cutoff, in octaves.
+    Lfo2Cutoff,
+    /// LFO 2 to level, 0 to 1.
+    Lfo2Amp,
+    /// Glide time (`glide`), in seconds.
+    Glide,
+}
+
+impl Param {
+    /// Every parameter, in the studio's order.
+    pub const ALL: [Param; 27] = [
+        Param::Gain,
+        Param::Cutoff,
+        Param::Pitch,
+        Param::Pan,
+        Param::Resonance,
+        Param::Attack,
+        Param::Decay,
+        Param::Sustain,
+        Param::Release,
+        Param::FilterEnv,
+        Param::FilterAttack,
+        Param::FilterDecay,
+        Param::FilterSustain,
+        Param::FilterRelease,
+        Param::Drive,
+        Param::Sub,
+        Param::Noise,
+        Param::PulseWidth,
+        Param::Lfo1Rate,
+        Param::Lfo1Pitch,
+        Param::Lfo1Cutoff,
+        Param::Lfo1Amp,
+        Param::Lfo2Rate,
+        Param::Lfo2Pitch,
+        Param::Lfo2Cutoff,
+        Param::Lfo2Amp,
+        Param::Glide,
+    ];
 }
 
 /// A note or a parameter change was refused: the studio is not live, the
@@ -393,19 +491,43 @@ impl Studio {
     }
 
     /// Moves a parameter: an offset added to what the score says, as a
-    /// `ramp` line would add it ([`Param`] gives the units). It gets there
-    /// over a few milliseconds, so a turned knob does not step.
+    /// `ramp` line would add it ([`Param`] gives the units and what an
+    /// instrument of each kind has). It gets there over a few
+    /// milliseconds, so a turned knob does not step.
     ///
     /// # Errors
     ///
     /// [`Refused`] when the studio is not live, the target does not exist
-    /// or has no such parameter (cutoff and pitch are an instrument's), or
-    /// the value is not a number within a million of zero.
+    /// or has no such parameter (everything but gain is an instrument's,
+    /// and most of a patch is a synth's), or the value is not a number
+    /// within a million of zero.
     pub fn set(&mut self, target: Target, param: Param, value: f32) -> Result<(), Refused> {
         let (kind, index) = target.raw();
         // SAFETY: `raw` is a live studio; the studio checks every argument.
         let status =
             unsafe { ffi::st_studio_set(self.raw.as_ptr(), kind, index, param as c_int, value) };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(Refused)
+        }
+    }
+
+    /// Moves a send's level: `db` is added to the level the score gave
+    /// the send from `from` (an instrument or a bus) to the aux return
+    /// `aux`. Smoothed like every parameter.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused`] when the studio is not live, `from` is not an
+    /// instrument or a bus, or the score has no such send: a rig that
+    /// wants a send to open up declares it, however low (`send=hall:-60`).
+    pub fn set_send(&mut self, from: Target, aux: u8, db: f32) -> Result<(), Refused> {
+        let (kind, index) = from.raw();
+        // SAFETY: `raw` is a live studio; the studio checks every argument.
+        let status = unsafe {
+            ffi::st_studio_set_send(self.raw.as_ptr(), kind, index, c_int::from(aux), db)
+        };
         if status == 0 {
             Ok(())
         } else {

@@ -59,6 +59,7 @@
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,6 +86,8 @@
 enum { KIND_SYNTH = 0, KIND_SAMPLER = 1 };
 enum { T_INST = 0, T_BUS, T_AUX, T_MASTER };
 enum { P_GAIN = 0, P_CUTOFF, P_PITCH, P_COUNT };
+/* SONOMORPH: live-only parameters (ST_PARAM_PAN .. ST_PARAM_GLIDE). */
+#define X_COUNT 24
 
 typedef struct { int aux; float gain; } Send;
 
@@ -826,7 +829,55 @@ struct StStudio {
     float live_now[4][MAX_INST][P_COUNT];
     float live_next[4][MAX_INST][P_COUNT];
     float live_goal[4][MAX_INST][P_COUNT];
+    /* The rest of what can be moved: an instrument's pan and patch (X_*),
+     * as offsets from the patch the score wrote (kept here, untouched),
+     * and send levels, in dB, instruments first and then buses. */
+    float x_now[MAX_INST][X_COUNT], x_next[MAX_INST][X_COUNT], x_goal[MAX_INST][X_COUNT];
+    int x_moved[MAX_INST];
+    StSynthPatch synth0[MAX_INST];
+    StSamplerPatch samp0[MAX_INST];
+    float send_now[MAX_INST + MAX_BUS][MAX_SENDS];
+    float send_next[MAX_INST + MAX_BUS][MAX_SENDS];
+    float send_goal[MAX_INST + MAX_BUS][MAX_SENDS];
 };
+
+/* SONOMORPH: the patch values a live studio can move. One row per public
+ * ST_PARAM_* from ST_PARAM_PAN on, in that order: where the value lives in
+ * a synth patch and in a sampler patch (-1: that kind has none), and the
+ * range it is held to, so that no offset can take the DSP somewhere it
+ * was not written for. Row 0, pan, belongs to the instrument itself. */
+#define SY(f) ((int)offsetof(StSynthPatch, f))
+#define SM(f) ((int)offsetof(StSamplerPatch, f))
+static const struct { int synth, sampler; float lo, hi; } x_table[X_COUNT] = {
+    { -1, -1, -1.0f, 1.0f },                               /* pan */
+    { SY(resonance), -1, 0.0f, 1.0f },
+    { SY(amp.attack), SM(amp.attack), 0.0f, 20.0f },
+    { SY(amp.decay), SM(amp.decay), 0.0f, 20.0f },
+    { SY(amp.sustain), SM(amp.sustain), 0.0f, 1.0f },
+    { SY(amp.release), SM(amp.release), 0.0f, 20.0f },
+    { SY(env_amount_oct), -1, -8.0f, 8.0f },
+    { SY(filter_env.attack), -1, 0.0f, 20.0f },
+    { SY(filter_env.decay), -1, 0.0f, 20.0f },
+    { SY(filter_env.sustain), -1, 0.0f, 1.0f },
+    { SY(filter_env.release), -1, 0.0f, 20.0f },
+    { SY(drive), -1, 0.0f, 1.0f },
+    { SY(sub_level), -1, 0.0f, 1.0f },
+    { SY(noise_level), -1, 0.0f, 1.0f },
+    { SY(pulse_width), -1, 0.05f, 0.95f },
+    { SY(lfo[0].rate_hz), -1, 0.0f, 200.0f },
+    { SY(lfo[0].to_pitch_cents), -1, -2400.0f, 2400.0f },
+    { SY(lfo[0].to_cutoff_oct), -1, -8.0f, 8.0f },
+    { SY(lfo[0].to_amp), -1, 0.0f, 1.0f },
+    { SY(lfo[1].rate_hz), -1, 0.0f, 200.0f },
+    { SY(lfo[1].to_pitch_cents), -1, -2400.0f, 2400.0f },
+    { SY(lfo[1].to_cutoff_oct), -1, -8.0f, 8.0f },
+    { SY(lfo[1].to_amp), -1, 0.0f, 1.0f },
+    { SY(glide_time), -1, 0.0f, 10.0f },
+};
+#undef SY
+#undef SM
+
+static float clampx(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 /* A lane's value with the live offset: at the block's start (end = 0) or
  * its end. Not live: the lane alone, as it always was. */
@@ -1046,6 +1097,10 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
 
 
     if (live) {
+        for (int i = 0; i < sp->ninst; i++) {
+            st->synth0[i] = sp->inst[i].synth;
+            st->samp0[i] = sp->inst[i].samp;
+        }
         total = LONG_MAX;
         keep_frames = total - keep_from;
     }
@@ -1144,10 +1199,35 @@ void st_studio_all_off(StStudio *st)
 int st_studio_set(StStudio *st, int target, int index, int param, float value)
 {
     if (!st->live || index < 0 || index >= st_studio_count(st, target)) return -1;
-    if (param < 0 || param >= P_COUNT || (param != P_GAIN && target != T_INST)) return -1;
     if (!(value >= -1e6f && value <= 1e6f)) return -1;   /* and not NaN */
+    if (param >= P_COUNT && param < P_COUNT + X_COUNT) {
+        /* Pan and the patch: an instrument's, and of its kind. */
+        const int x = param - P_COUNT;
+        if (target != T_INST) return -1;
+        const Inst *in = &st->s.inst[index];
+        if (x > 0 && (in->kind == KIND_SYNTH ? x_table[x].synth : x_table[x].sampler) < 0) return -1;
+        st->x_goal[index][x] = value;
+        st->x_moved[index] = 1;
+        return 0;
+    }
+    if (param < 0 || param >= P_COUNT || (param != P_GAIN && target != T_INST)) return -1;
     st->live_goal[target][index][param] = value;
     return 0;
+}
+
+int st_studio_set_send(StStudio *st, int target, int index, int aux, float db)
+{
+    if (!st->live || (target != T_INST && target != T_BUS)) return -1;
+    if (index < 0 || index >= st_studio_count(st, target)) return -1;
+    if (!(db >= -1e6f && db <= 1e6f)) return -1;
+    const Send *sends = target == T_INST ? st->s.inst[index].sends : st->s.bus[index].sends;
+    const int nsend = target == T_INST ? st->s.inst[index].nsend : st->s.bus[index].nsend;
+    for (int sd = 0; sd < nsend; sd++)
+        if (sends[sd].aux == aux) {
+            st->send_goal[(target == T_INST ? 0 : MAX_INST) + index][sd] = db;
+            return 0;
+        }
+    return -1;   /* the score sends nothing from there to that aux */
 }
 
 int st_studio_rate(const StStudio *st) { return st->s.rate; }
@@ -1232,6 +1312,32 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
                     if (fabsf(goal - nx) < 1e-4f) nx = goal;
                     st->live_next[t][i][q] = nx;
                 }
+        for (int i = 0; i < sp->ninst; i++) {
+            if (!st->x_moved[i]) continue;
+            Inst *in = &sp->inst[i];
+            for (int x = 0; x < X_COUNT; x++) {
+                float now = st->x_now[i][x], goal = st->x_goal[i][x];
+                float nx = now + (goal - now) * c;
+                if (fabsf(goal - nx) < 1e-5f) nx = goal;
+                st->x_next[i][x] = nx;
+                /* The patch its voices read: the score's, plus the offset. */
+                int off = in->kind == KIND_SYNTH ? x_table[x].synth : x_table[x].sampler;
+                if (off < 0) continue;
+                const char *base = in->kind == KIND_SYNTH ? (const char *)&st->synth0[i] : (const char *)&st->samp0[i];
+                char *dst = in->kind == KIND_SYNTH ? (char *)&in->synth : (char *)&in->samp;
+                float v0;
+                memcpy(&v0, base + off, sizeof v0);
+                v0 = clampx(v0 + nx, x_table[x].lo, x_table[x].hi);
+                memcpy(dst + off, &v0, sizeof v0);
+            }
+        }
+        for (int i = 0; i < MAX_INST + MAX_BUS; i++)
+            for (int sd = 0; sd < MAX_SENDS; sd++) {
+                float now = st->send_now[i][sd], goal = st->send_goal[i][sd];
+                float nx = now + (goal - now) * c;
+                if (fabsf(goal - nx) < 1e-4f) nx = goal;
+                st->send_next[i][sd] = nx;
+            }
     }
 
     memset(rs->ibuf, 0, sizeof rs->ibuf);
@@ -1267,18 +1373,34 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
         Inst *in = &sp->inst[i];
         float g0 = st_db_to_gain(in->gain_db + lane_live(st, T_INST, i, P_GAIN, b0, 0));
         float g1 = st_db_to_gain(in->gain_db + lane_live(st, T_INST, i, P_GAIN, b1, 1));
-        float pl, pr;
+        /* Pan and send levels: the score's, constant over the block, or
+         * (live) on their way to where they were last told to go. */
+        float pl, pr, pl1, pr1;
+        float s0[MAX_SENDS], s1[MAX_SENDS];
         pan_gains(in->pan, &pl, &pr);
+        pl1 = pl;
+        pr1 = pr;
+        for (int sd = 0; sd < in->nsend; sd++) s0[sd] = s1[sd] = 1.0f;
+        if (st->live) {
+            pan_gains(in->pan + st->x_now[i][0], &pl, &pr);
+            pan_gains(in->pan + st->x_next[i][0], &pl1, &pr1);
+            for (int sd = 0; sd < in->nsend; sd++) {
+                s0[sd] = st_db_to_gain(st->send_now[i][sd]);
+                s1[sd] = st_db_to_gain(st->send_next[i][sd]);
+            }
+        }
         for (int k = 0; k < n; k++) {
-            float g = g0 + (g1 - g0) * (float)k / (float)n;
-            float l = ibuf[i][0][k] * g * pl, r = ibuf[i][1][k] * g * pr;
+            const float w = (float)k / (float)n;
+            float g = g0 + (g1 - g0) * (float)k / (float)n;   /* this order: BRYX's rounding */
+            float l = ibuf[i][0][k] * g * (pl + (pl1 - pl) * w), r = ibuf[i][1][k] * g * (pr + (pr1 - pr) * w);
             ibuf[i][0][k] = l;
             ibuf[i][1][k] = r;
             bbuf[in->bus][0][k] += l;
             bbuf[in->bus][1][k] += r;
             for (int sd = 0; sd < in->nsend; sd++) {
-                abuf_in[in->sends[sd].aux][0][k] += l * in->sends[sd].gain;
-                abuf_in[in->sends[sd].aux][1][k] += r * in->sends[sd].gain;
+                const float sg = in->sends[sd].gain * (s0[sd] + (s1[sd] - s0[sd]) * w);
+                abuf_in[in->sends[sd].aux][0][k] += l * sg;
+                abuf_in[in->sends[sd].aux][1][k] += r * sg;
             }
         }
     }
@@ -1290,6 +1412,11 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
             st_comp_process(&bs->comp, bbuf[b][0], bbuf[b][1],
                             bs->key >= 0 ? ibuf[bs->key][0] : NULL,
                             bs->key >= 0 ? ibuf[bs->key][1] : NULL, n);
+        float bs0[MAX_SENDS], bs1[MAX_SENDS];   /* live send levels, start and end */
+        for (int sd = 0; sd < bs->nsend && st->live; sd++) {
+            bs0[sd] = st_db_to_gain(st->send_now[MAX_INST + b][sd]);
+            bs1[sd] = st_db_to_gain(st->send_next[MAX_INST + b][sd]);
+        }
         float g0 = st_db_to_gain(bs->gain_db + lane_live(st, T_BUS, b, P_GAIN, b0, 0));
         float g1 = st_db_to_gain(bs->gain_db + lane_live(st, T_BUS, b, P_GAIN, b1, 1));
         for (int k = 0; k < n; k++) {
@@ -1298,8 +1425,10 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
             mbuf[0][k] += l;
             mbuf[1][k] += r;
             for (int sd = 0; sd < bs->nsend; sd++) {
-                abuf_in[bs->sends[sd].aux][0][k] += l * bs->sends[sd].gain;
-                abuf_in[bs->sends[sd].aux][1][k] += r * bs->sends[sd].gain;
+                float sg = bs->sends[sd].gain;
+                if (st->live) sg *= bs0[sd] + (bs1[sd] - bs0[sd]) * (float)k / (float)n;
+                abuf_in[bs->sends[sd].aux][0][k] += l * sg;
+                abuf_in[bs->sends[sd].aux][1][k] += r * sg;
             }
         }
     }
@@ -1328,7 +1457,11 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
         if (sp->master_has_comp) st_comp_process(&sp->master_comp, mbuf[0], mbuf[1], NULL, NULL, n);
         if (have_lim) st_limiter_process(&st->lim, mbuf[0], mbuf[1], n);
     }
-    if (st->live) memcpy(st->live_now, st->live_next, sizeof st->live_now);
+    if (st->live) {
+        memcpy(st->live_now, st->live_next, sizeof st->live_now);
+        memcpy(st->x_now, st->x_next, sizeof st->x_now);
+        memcpy(st->send_now, st->send_next, sizeof st->send_now);
+    }
     st->ei = ei;
     st->pos = pos + n;
     return n;

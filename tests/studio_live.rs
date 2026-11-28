@@ -7,6 +7,7 @@ use std::cell::Cell;
 
 use sonomorph::advanced::{
     live, render_score, LiveEvent, Param, QueueFull, Refused, Studio, Target, TargetKind,
+    BLOCK_FRAMES,
 };
 
 /// Counts this thread's allocator calls, as `no_alloc.rs` does.
@@ -103,7 +104,7 @@ fn a_rig_is_silent_until_played_and_a_note_sounds_at_once_at_its_pitch() {
     assert!(studio.is_live());
     assert_eq!(
         studio.names(TargetKind::Instrument),
-        ["sine", "saw", "mono", "violin"]
+        ["sine", "saw", "mono", "violin", "wet"]
     );
     assert_eq!(studio.names(TargetKind::Bus), ["keys"]);
     assert_eq!(studio.lead_in(), 0, "no limiter in the rig: no latency");
@@ -198,6 +199,313 @@ fn parameters_move_what_they_name() {
         studio.set(target, Param::Gain, 0.0).unwrap();
         play(&mut studio, 0.2);
     }
+}
+
+/// The next `seconds` of a studio, each channel.
+fn play_stereo(studio: &mut Studio, seconds: f64) -> (Vec<f64>, Vec<f64>) {
+    let want = (seconds * RATE) as usize;
+    let (mut l, mut r) = (Vec::new(), Vec::new());
+    while l.len() < want {
+        let (left, right) = studio.next_block().unwrap();
+        l.extend(left.iter().map(|v| f64::from(*v)));
+        r.extend(right.iter().map(|v| f64::from(*v)));
+    }
+    (l, r)
+}
+
+/// A band-pass (RBJ, constant peak gain) at `hz`.
+fn band(x: &[f64], hz: f64, q: f64) -> Vec<f64> {
+    let w = std::f64::consts::TAU * hz / RATE;
+    let alpha = w.sin() / (2.0 * q);
+    let (a0, a1, a2) = (1.0 + alpha, -2.0 * w.cos(), 1.0 - alpha);
+    let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
+    x.iter()
+        .map(|&v| {
+            let y = (alpha * v - alpha * x2 - a1 * y1 - a2 * y2) / a0;
+            (x2, x1, y2, y1) = (x1, v, y1, y);
+            y
+        })
+        .collect()
+}
+
+fn max_step(x: &[f64]) -> f64 {
+    x.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn pan_moves_a_held_note_across_without_a_step() {
+    let mut studio = rig();
+    let sine = inst(&studio, "sine");
+    let target = Target::Instrument(sine);
+    studio.note_on(sine, A4, 100).unwrap();
+    let (l, r) = play_stereo(&mut studio, 0.2);
+    assert!(
+        (db(rms(&l[4_800..])) - db(rms(&r[4_800..]))).abs() < 0.01,
+        "centred"
+    );
+    let steady = max_step(&l[4_800..]);
+
+    studio.set(target, Param::Pan, 1.0).unwrap();
+    let (l, r) = play_stereo(&mut studio, 0.2);
+    assert!(
+        db(rms(&r[4_800..])) - db(rms(&l[4_800..])) > 40.0,
+        "hard right"
+    );
+    // On the way there, neither channel moves faster than the note itself
+    // does at its loudest (the right gains 3 dB as the left goes).
+    assert!(max_step(&l) <= steady * 1.01, "a step on the left");
+    assert!(max_step(&r) <= steady * 1.5, "a step on the right");
+
+    studio.set(target, Param::Pan, -1.0).unwrap();
+    let (l, r) = play_stereo(&mut studio, 0.2);
+    assert!(
+        db(rms(&l[4_800..])) - db(rms(&r[4_800..])) > 40.0,
+        "hard left"
+    );
+    // Past the ends it stays at the end.
+    studio.set(target, Param::Pan, -5.0).unwrap();
+    let (l, _) = play_stereo(&mut studio, 0.2);
+    assert!(rms(&l[4_800..]) > 0.1);
+}
+
+#[test]
+fn the_patch_moves_under_notes_that_are_held() {
+    let mut studio = rig();
+    let saw = inst(&studio, "saw");
+    let target = Target::Instrument(saw);
+    // A2 through a low-pass at 300 Hz: its third harmonic, 330 Hz, sits
+    // on the filter's corner, where resonance makes a peak.
+    studio.note_on(saw, A4 - 24.0, 100).unwrap();
+    let corner = |x: &[f64]| db(rms(&band(x, 330.0, 8.0)[9_600..]));
+    let flat = corner(&play(&mut studio, 0.5));
+    studio.set(target, Param::Resonance, 0.8).unwrap();
+    let peaked = corner(&play(&mut studio, 0.5));
+    assert!(
+        peaked > flat + 6.0,
+        "resonance: {:.1} dB at the corner",
+        peaked - flat
+    );
+    studio.set(target, Param::Resonance, 0.0).unwrap();
+    let back = corner(&play(&mut studio, 0.5));
+    assert!((back - flat).abs() < 0.5, "and back: {:.2} dB", back - flat);
+
+    // Sustain, on the note already held: half the level is 6 dB.
+    let before = db(rms(&play(&mut studio, 0.3)[4_800..]));
+    studio.set(target, Param::Sustain, -0.5).unwrap();
+    let after = db(rms(&play(&mut studio, 0.5)[14_400..]));
+    assert!(
+        (before - after - 6.0).abs() < 0.5,
+        "sustain: {:.2} dB",
+        before - after
+    );
+    studio.set(target, Param::Sustain, 0.0).unwrap();
+
+    // Drive squares the saw off: more level, more harmonics.
+    let clean = play(&mut studio, 0.4)[9_600..].to_vec();
+    studio.set(target, Param::Drive, 1.0).unwrap();
+    let driven = play(&mut studio, 0.4)[9_600..].to_vec();
+    assert!(rms(&driven) > rms(&clean) * 1.1, "drive");
+    studio.set(target, Param::Drive, 0.0).unwrap();
+
+    // The sub: a sine an octave down, 55 Hz under the 110 Hz saw.
+    let under = |x: &[f64]| db(rms(&band(x, 55.0, 8.0)[9_600..]));
+    let without = under(&play(&mut studio, 0.5));
+    studio.set(target, Param::Sub, 1.0).unwrap();
+    let with = under(&play(&mut studio, 0.5));
+    assert!(
+        with > without + 20.0,
+        "sub: {:.1} dB at 55 Hz",
+        with - without
+    );
+}
+
+#[test]
+fn envelopes_take_their_new_times() {
+    // Release: the note outlasts its key by what was added.
+    let ring = |extra: f32| {
+        let mut studio = rig();
+        let sine = inst(&studio, "sine");
+        studio
+            .set(Target::Instrument(sine), Param::Release, extra)
+            .unwrap();
+        studio.note_on(sine, A4, 100).unwrap();
+        play(&mut studio, 0.2);
+        studio.note_off(sine, A4);
+        db(rms(&play(&mut studio, 0.3)[9_600..]))
+    };
+    assert!(ring(0.0) < -100.0, "20 ms of release is over in 200 ms");
+    assert!(
+        ring(2.0) > -30.0,
+        "two seconds more is not: {:.1} dB",
+        ring(2.0)
+    );
+
+    // Attack: the note is slower to arrive.
+    let arrive = |extra: f32| {
+        let mut studio = rig();
+        let sine = inst(&studio, "sine");
+        studio
+            .set(Target::Instrument(sine), Param::Attack, extra)
+            .unwrap();
+        play(&mut studio, 0.1); // let the move settle before the note
+        studio.note_on(sine, A4, 100).unwrap();
+        let note = play(&mut studio, 1.2);
+        (db(rms(&note[..2_400])), db(rms(&note[48_000..])))
+    };
+    let (fast_start, fast_full) = arrive(0.0);
+    let (slow_start, slow_full) = arrive(0.5);
+    assert!(
+        fast_start - slow_start > 6.0,
+        "{fast_start:.1} vs {slow_start:.1} dB"
+    );
+    assert!(
+        (fast_full - slow_full).abs() < 1.0,
+        "it gets there all the same"
+    );
+}
+
+#[test]
+fn a_sampled_instrument_has_pan_and_an_envelope_and_no_filter_to_turn() {
+    let mut studio = rig();
+    let violin = inst(&studio, "violin");
+    let target = Target::Instrument(violin);
+    for param in [
+        Param::Pan,
+        Param::Attack,
+        Param::Decay,
+        Param::Sustain,
+        Param::Release,
+    ] {
+        assert_eq!(studio.set(target, param, 0.1), Ok(()), "{param:?}");
+    }
+    for param in [
+        Param::Resonance,
+        Param::Drive,
+        Param::Sub,
+        Param::Lfo1Rate,
+        Param::Glide,
+    ] {
+        assert_eq!(studio.set(target, param, 0.1), Err(Refused), "{param:?}");
+    }
+    // Its envelope is read when a note starts: a longer release is heard
+    // on the next note.
+    studio.set(target, Param::Release, 3.0).unwrap();
+    play(&mut studio, 0.1);
+    studio.note_on(violin, A4, 100).unwrap();
+    play(&mut studio, 0.4);
+    studio.note_off(violin, A4);
+    assert!(db(rms(&play(&mut studio, 0.6)[14_400..])) > -45.0);
+}
+
+#[test]
+fn every_parameter_is_a_synths_and_only_gain_is_a_buss() {
+    let mut studio = rig();
+    let saw = inst(&studio, "saw");
+    let bus = studio.find(TargetKind::Bus, "keys").unwrap();
+    assert_eq!(Param::ALL.len(), 27);
+    for (place, param) in Param::ALL.into_iter().enumerate() {
+        assert_eq!(
+            param as usize, place,
+            "{param:?} is out of the studio's order"
+        );
+        assert_eq!(
+            studio.set(Target::Instrument(saw), param, 0.0),
+            Ok(()),
+            "{param:?}"
+        );
+        let on_a_bus = studio.set(bus, param, 0.0);
+        assert_eq!(on_a_bus.is_ok(), param == Param::Gain, "{param:?} on a bus");
+    }
+    // Offsets of zero change nothing: the rig is still silent.
+    assert_eq!(rms(&play(&mut studio, 0.1)), 0.0);
+    // Out of range, the patch is held to its key's limits: resonance far
+    // past 1 does not blow the filter up.
+    studio
+        .set(Target::Instrument(saw), Param::Resonance, 50.0)
+        .unwrap();
+    studio.note_on(saw, A4 - 12.0, 127).unwrap();
+    let loud = play(&mut studio, 0.5);
+    assert!(loud.iter().all(|v| v.is_finite() && v.abs() < 8.0));
+}
+
+#[test]
+fn a_send_opens_and_closes_and_must_exist() {
+    let mut studio = rig();
+    let wet = inst(&studio, "wet");
+    let Some(Target::Aux(hall)) = studio.find(TargetKind::Aux, "hall") else {
+        panic!("no hall");
+    };
+    // The hall's tail, half a second after a short note has gone. A sine
+    // into a modulated reverb: the tail's level wanders a couple of dB
+    // from take to take, so the comparisons below allow 3.
+    let tail = |studio: &mut Studio| {
+        studio.note_on(wet, A4, 100).unwrap();
+        play(studio, 0.2);
+        studio.note_off(wet, A4);
+        let after = play(studio, 1.0);
+        let level = db(rms(&after[24_000..]));
+        play(studio, 6.0); // let the hall empty
+        level
+    };
+    let low = tail(&mut studio);
+    studio
+        .set_send(Target::Instrument(wet), hall, 30.0)
+        .unwrap();
+    play(&mut studio, 0.1);
+    let open = tail(&mut studio);
+    assert!(
+        (open - low - 30.0).abs() < 3.0,
+        "30 dB more send: {:.1} dB",
+        open - low
+    );
+    studio.set_send(Target::Instrument(wet), hall, 0.0).unwrap();
+    play(&mut studio, 0.1);
+    assert!((tail(&mut studio) - low).abs() < 3.0, "and back");
+
+    // No send in the score, nothing to move.
+    let sine = inst(&studio, "sine");
+    assert_eq!(
+        studio.set_send(Target::Instrument(sine), hall, 0.0),
+        Err(Refused)
+    );
+    let bus = studio.find(TargetKind::Bus, "keys").unwrap();
+    assert_eq!(studio.set_send(bus, hall, 0.0), Err(Refused));
+    assert_eq!(studio.set_send(Target::Master, hall, 0.0), Err(Refused));
+    assert_eq!(
+        studio.set_send(Target::Instrument(wet), 7, 0.0),
+        Err(Refused)
+    );
+}
+
+#[test]
+fn a_tap_receives_what_the_player_rendered() {
+    let (control, mut player) = live(rig(), 16);
+    let sine = inst(player.studio(), "sine");
+    let mut tap = player.tap(64);
+    control
+        .send(LiveEvent::NoteOn {
+            instrument: sine,
+            pitch: A4,
+            velocity: 100,
+        })
+        .unwrap();
+    let mut buffer = vec![0.0_f32; 1_000];
+    player.render(&mut buffer, 2);
+    let mut taken = Vec::new();
+    tap.drain(&mut taken);
+    // Whole blocks: everything asked for, and the rest of the last block.
+    assert!(taken.len() >= buffer.len() && taken.len() < buffer.len() + BLOCK_FRAMES * 2);
+    assert!(taken[..buffer.len()] == buffer[..]);
+    assert_eq!(tap.dropped(), 0);
+    assert_eq!(tap.drain(&mut taken), 0, "nothing new");
+
+    // A tap nobody drains loses blocks, counts them, and holds nothing up.
+    let mut big = vec![0.0_f32; 64 * BLOCK_FRAMES * 2 * 2];
+    player.render(&mut big, 2);
+    assert!(tap.dropped() > 0);
+    assert!(big.iter().any(|v| v.abs() > 0.1));
 }
 
 #[test]
@@ -419,6 +727,10 @@ fn playing_never_allocates() {
         inst(studio, "violin"),
         inst(studio, "mono"),
     );
+    let wet = inst(studio, "wet");
+    // A tap, drained into a buffer that already has its room.
+    let mut tap = player.tap(256);
+    let mut taken: Vec<f32> = Vec::with_capacity(96_000);
     let mut buffer = vec![0.0_f32; 512];
     player.render(&mut buffer, 2); // the first call, like every other
     let before = CALLS.with(Cell::get);
@@ -452,10 +764,36 @@ fn playing_never_allocates() {
                 param: Param::Gain,
                 value: -6.0,
             },
+            LiveEvent::Set {
+                target: Target::Instrument(saw),
+                param: Param::Resonance,
+                value: f32::from(round) * 0.02,
+            },
+            LiveEvent::Set {
+                target: Target::Instrument(violin),
+                param: Param::Pan,
+                value: f32::from(round) * 0.05 - 1.0,
+            },
+            LiveEvent::Set {
+                target: Target::Instrument(violin),
+                param: Param::Release,
+                value: 0.1,
+            },
+            LiveEvent::NoteOn {
+                instrument: wet,
+                pitch: key,
+                velocity: 80,
+            },
+            LiveEvent::SetSend {
+                from: Target::Instrument(wet),
+                aux: 0,
+                db: f32::from(round),
+            },
         ] {
             control.send(event).unwrap();
         }
         player.render(&mut buffer, 2);
+        tap.drain(&mut taken);
         if round % 3 == 2 {
             control.send(LiveEvent::AllNotesOff).unwrap();
         }
@@ -519,7 +857,7 @@ fn a_rig_on_the_audio_device_opens_or_says_why_not() {
         Ok(rig) => {
             assert_eq!(
                 rig.names(TargetKind::Instrument),
-                ["sine", "saw", "mono", "violin"]
+                ["sine", "saw", "mono", "violin", "wet"]
             );
             assert_eq!(rig.latency_frames(), 0);
             let Some(Target::Instrument(sine)) = rig.find(TargetKind::Instrument, "sine") else {

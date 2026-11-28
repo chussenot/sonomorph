@@ -62,6 +62,13 @@ as BRYX rendered it, within 0.1%.
   `lane_live`, which is the lane alone unless the studio is live. A studio
   that is not live takes none of the new paths: every probe and an 8:50
   score still render byte for byte as before.
+- **More to move.** A live studio keeps each instrument's patch as the
+  score wrote it and, every block, writes the patch its voices read as
+  that plus an offset, held to the key's range (`x_table`); pan and send
+  levels are interpolated across the block. Not live, pan and sends are
+  the constants they were; the instrument loop's gain keeps BRYX's
+  order of operations, `(g1 - g0) * k / n`, which a dense score's bytes
+  depend on (the probes alone do not show it).
 - **Patterns.** `include <path> at=<beat> transpose=<semitones>` adds an
   offset to every beat and every pitch the included file writes, through
   nested includes. Without those keys both offsets are zero and a score

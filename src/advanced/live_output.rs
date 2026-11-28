@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crate::device::{Device, Mix, OutputError};
 
-use super::live::{live, LiveControl, LiveEvent, LivePlayer, QueueFull};
+use super::live::{live, LiveControl, LiveEvent, LivePlayer, LiveTap, QueueFull};
 use super::render::{RenderError, LIBRARY};
 use super::studio::{Studio, Target, TargetKind};
 
@@ -111,6 +111,33 @@ impl LiveOutput {
         capacity: usize,
         library: Option<&Path>,
     ) -> Result<Self, LiveOutputError> {
+        Self::open_inner(path.as_ref(), capacity, library, None).map(|(output, _)| output)
+    }
+
+    /// As [`open`](Self::open), and a [`LiveTap`] that receives everything
+    /// the studio renders, through a queue of `tap_blocks` blocks: to
+    /// record what is played. The tap has what the studio produced; what
+    /// the device then did with it (an underrun) is not in it.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    pub fn open_tapped(
+        path: impl AsRef<Path>,
+        capacity: usize,
+        tap_blocks: usize,
+    ) -> Result<(Self, LiveTap), LiveOutputError> {
+        let library = Some(Path::new(LIBRARY));
+        let (output, tap) = Self::open_inner(path.as_ref(), capacity, library, Some(tap_blocks))?;
+        Ok((output, tap.expect("a tap was asked for")))
+    }
+
+    fn open_inner(
+        path: &Path,
+        capacity: usize,
+        library: Option<&Path>,
+        tap_blocks: Option<usize>,
+    ) -> Result<(Self, Option<LiveTap>), LiveOutputError> {
         let mut opened = None;
         let device = Device::try_open(|rate| {
             let studio = Studio::open_live_with(path, Some(rate), library)
@@ -121,17 +148,21 @@ impl LiveOutput {
                 studio.names(TargetKind::Aux),
             ];
             let lead_in = studio.lead_in();
-            let (control, player) = live(studio, capacity);
-            opened = Some((control, names, lead_in));
+            let (control, mut player) = live(studio, capacity);
+            let tap = tap_blocks.map(|blocks| player.tap(blocks));
+            opened = Some((control, names, lead_in, tap));
             Ok::<LivePlayer, LiveOutputError>(player)
         })?;
-        let (control, names, lead_in) = opened.expect("the device built its player");
-        Ok(Self {
-            device,
-            control,
-            names,
-            lead_in,
-        })
+        let (control, names, lead_in, tap) = opened.expect("the device built its player");
+        Ok((
+            Self {
+                device,
+                control,
+                names,
+                lead_in,
+            },
+            tap,
+        ))
     }
 
     /// Hands an event to the studio. Never blocks.

@@ -100,3 +100,7 @@ required-features = ["render", "output"]
 [[example]]
 name = "live"
 required-features = ["render-advanced", "output"]
+
+[[example]]
+name = "live_offline"
+required-features = ["render-advanced"]

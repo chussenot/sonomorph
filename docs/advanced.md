@@ -79,11 +79,32 @@ control.send(LiveEvent::NoteOff { instrument: bass_index, pitch: 33.0 })?;
 | | |
 |---|---|
 | Notes | `NoteOn` and `NoteOff` by instrument and pitch (a MIDI number, fractional if wanted), velocity 1 to 127. Polyphony, voice stealing and `mono=1` legato are the score's. A mono instrument answers to the pitch it was last given. |
-| Parameters | The three a `ramp` automates, as an offset added to the score's value: `Gain` in dB (instrument, bus, aux, master), `Cutoff` in octaves and `Pitch` in cents (instruments). A change arrives over about 8 ms, so a turned knob does not step. |
+| Parameters | Offsets added to what the score wrote, each arriving over about 8 ms so that a turned knob does not step. See the table below. |
+| Sends | `SetSend` adds dB to a send the score declared, from an instrument or a bus to an aux. A send the score lacks cannot be made: a rig declares it low (`send=hall:-60`) to open it later. |
 | Timing | Events are taken before each block of at most 32 frames, whatever the device's buffer size. |
 | The queue | Bounded, allocated once. `send` never blocks: a full queue returns `QueueFull` and the event is not delivered. |
 | Mistakes | An event the studio cannot honour (no such instrument, a value out of range) is dropped and counted in `LivePlayer::refused`. |
 | Determinism | The same events at the same block positions render the same samples. |
+
+What can be moved (`advanced::Param`), always as an offset in the unit of
+the patch key it belongs to, held to that key's range:
+
+| Parameter | Unit | Has it |
+|---|---|---|
+| `Gain` | dB | instruments, buses, aux returns, the master |
+| `Cutoff`, `Pitch` | octaves, cents | instruments |
+| `Pan` | -1 to 1 | instruments |
+| `Attack`, `Decay`, `Sustain`, `Release` | seconds; sustain 0 to 1 | instruments |
+| `Resonance`, `FilterEnv`, `FilterAttack`, `FilterDecay`, `FilterSustain`, `FilterRelease` | `res`, `fenv` (octaves), `fattack`… | synths |
+| `Drive`, `Sub`, `Noise`, `PulseWidth` | 0 to 1; `pw` 0.05 to 0.95 | synths |
+| `Lfo1Rate`, `Lfo1Pitch`, `Lfo1Cutoff`, `Lfo1Amp`, and `Lfo2…` | Hz, cents, octaves, 0 to 1 | synths |
+| `Glide` | seconds | synths |
+
+A synth's voices read their patch as they sound: a move is heard on the
+notes already held. A sampled instrument takes its envelope when a note
+starts: a move is heard from the next note. Not movable: the waveform,
+the filter type, `stack`, `detune` and `spread` (fixed when a note
+starts), and anything about a bus's EQ or compressor.
 
 ### On the audio device
 
@@ -101,19 +122,27 @@ let from_midi_thread = rig.control();                // a clone, for another thr
 ```
 
 `examples/live.rs` plays eight bars this way, every note sent as it is
-due, with a filter opening under them:
+due, with a filter opening, its resonance rising and the sequence drifting
+from side to side:
 
 ```sh
 cargo run --release --example live --features render-advanced,output
+cargo run --release --example live --features render-advanced,output -- --record take.wav
+cargo run --release --example live_offline --features render-advanced -- groove.wav
 ```
+
+`--record` also writes what the studio rendered (`LiveOutput::open_tapped`
+and its `LiveTap`): the engine's output, not the sound card's, so a
+dropout the device made is not in it. `live_offline` plays the same
+events into a file with no device and no clock: the same music with
+every note on the grid, and the same file every time.
 
 Latency is the device's buffer plus, where the rig has a master limiter
 (the desk does), its 5 ms lookahead (`LiveOutput::latency_frames`).
 
-Not there yet: the rest of a patch (resonance, envelope times, LFOs),
-pan and send levels cannot be moved while playing, and there is no
-measurement of the worst case on an audio thread. Use a release build:
-a debug build of the studio is several times slower.
+Not there yet: there is no measurement of the worst case on an audio
+thread, and no choice of device or buffer size. Use a release build: a
+debug build of the studio is several times slower.
 
 To play without threads, call `Studio::note_on`, `note_off` and `set`
 between calls to `next_block`.

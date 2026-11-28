@@ -2,7 +2,9 @@
 //! feature): a bounded queue of events on one side, a renderer that fills
 //! any buffer on the other.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
 
 use super::studio::{Param, Studio, Target, BLOCK_FRAMES};
 
@@ -35,6 +37,15 @@ pub enum LiveEvent {
         param: Param,
         /// Where to, in the parameter's unit.
         value: f32,
+    },
+    /// Move a send's level ([`Studio::set_send`]).
+    SetSend {
+        /// The instrument or bus it leaves.
+        from: Target,
+        /// The aux return it goes to, by index.
+        aux: u8,
+        /// dB added to the score's level.
+        db: f32,
     },
 }
 
@@ -83,6 +94,40 @@ pub struct LivePlayer {
     carry_at: usize,
     carry_len: usize,
     refused: u64,
+    tap: Option<(SyncSender<Chunk>, Arc<AtomicU64>)>,
+}
+
+/// One rendered block on its way to a [`LiveTap`]: interleaved, and how
+/// many samples of it are real.
+type Chunk = ([f32; BLOCK_FRAMES * 2], u8);
+
+/// What a [`LivePlayer`] rendered, as it rendered it: for recording a
+/// performance, or looking at it. The other end of
+/// [`LivePlayer::tap`].
+#[derive(Debug)]
+pub struct LiveTap {
+    blocks: Receiver<Chunk>,
+    dropped: Arc<AtomicU64>,
+}
+
+impl LiveTap {
+    /// Appends to `out` every frame rendered since the last call,
+    /// interleaved left and right, and returns how many samples that was.
+    /// Call it often enough that the tap's queue does not fill.
+    pub fn drain(&mut self, out: &mut Vec<f32>) -> usize {
+        let before = out.len();
+        while let Ok((block, len)) = self.blocks.try_recv() {
+            out.extend_from_slice(&block[..usize::from(len)]);
+        }
+        out.len() - before
+    }
+
+    /// Blocks that found the queue full and were not recorded. Above
+    /// zero, the recording has holes: drain more often, or ask for a
+    /// larger queue.
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
 }
 
 /// Splits a live studio into the two ends of a queue of `capacity` events:
@@ -107,6 +152,7 @@ pub fn live(studio: Studio, capacity: usize) -> (LiveControl, LivePlayer) {
             carry_at: 0,
             carry_len: 0,
             refused: 0,
+            tap: None,
         },
     )
 }
@@ -162,6 +208,7 @@ impl LivePlayer {
                     param,
                     value,
                 } => self.studio.set(target, param, value).is_ok(),
+                LiveEvent::SetSend { from, aux, db } => self.studio.set_send(from, aux, db).is_ok(),
             };
             if !ok {
                 self.refused += 1;
@@ -175,10 +222,32 @@ impl LivePlayer {
                 self.carry[i * 2 + 1] = *r;
             }
             self.carry_len = left.len() * 2;
+            if let Some((tap, dropped)) = &self.tap {
+                // Never waits: a full tap loses the block and says so.
+                if tap.try_send((self.carry, self.carry_len as u8)).is_err() {
+                    dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
         } else {
             // A live studio never ends; if it did, play silence.
             self.carry[..2].fill(0.0);
             self.carry_len = 2;
+        }
+    }
+
+    /// Starts handing every rendered block to a [`LiveTap`], through a
+    /// queue of `blocks` blocks (a block is at most [`BLOCK_FRAMES`]
+    /// frames: 1,500 of them are a second at 48 kHz). Call it before the
+    /// player goes to its audio callback: this allocates the queue;
+    /// rendering into it does not allocate or wait. A second call
+    /// replaces the first tap.
+    pub fn tap(&mut self, blocks: usize) -> LiveTap {
+        let (tx, rx) = sync_channel(blocks.max(1));
+        let dropped = Arc::new(AtomicU64::new(0));
+        self.tap = Some((tx, dropped.clone()));
+        LiveTap {
+            blocks: rx,
+            dropped,
         }
     }
 
