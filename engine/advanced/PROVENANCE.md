@@ -17,7 +17,7 @@ as BRYX rendered it, within 0.1%.
 | File | Role |
 |---|---|
 | `studio.h` | The contract every module shares: helpers, envelopes, patches, effect parameters, `st_render_score` and `st_render_score_lib` |
-| `studio.c` | The `.score` format, the scheduler, the mixer (instruments, buses, aux returns, master), the loop seam |
+| `studio.c` | The `.score` format, the scheduler, the mixer (instruments, buses, aux returns, master), the loop seam; the block-at-a-time API (`st_studio_*`) |
 | `studio_common.c` | Seeded RNG, dB and MIDI helpers, the exponential ADSR, patch defaults |
 | `studio_synth.[ch]` | The analog-style voice: band-limited oscillators, stacks, SVF and ladder filters, envelopes, LFOs, glide |
 | `studio_sampler.[ch]` | The SFZ-subset loader and the sampler voice: zones, velocity layers, loops, stacks |
@@ -45,6 +45,15 @@ as BRYX rendered it, within 0.1%.
 
 ## What changed since
 
+- **A block at a time.** `st_render_score_lib` was one function: parse,
+  set up, loop over blocks, keep the piece. It is now `st_studio_open`
+  (parse and set up), `st_studio_block` (one turn of the loop, its body
+  moved unchanged) and `st_studio_close`, with `st_render_score_lib`
+  calling them and doing what only an offline render does (dropping the
+  lead-in, a loop's seam). The render's state moved from `RenderState` to
+  `StStudio`, which also holds what were the loop's locals. No arithmetic
+  changed: every probe and BRYX-sized scores were compared byte for byte
+  with the function before the split.
 - **Patterns.** `include <path> at=<beat> transpose=<semitones>` adds an
   offset to every beat and every pitch the included file writes, through
   nested includes. Without those keys both offsets are zero and a score

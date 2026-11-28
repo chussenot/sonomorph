@@ -195,4 +195,37 @@ int st_render_score_lib(const char *path, int rate, const char *library, StRende
                         char *err, size_t errlen);
 void st_render_free(StRender *r);
 
+/* ------------------------------------------------------------------ */
+/* SONOMORPH: rendering a .score a block at a time (studio.c).          */
+/* st_render_score is this, run to its end. A caller that wants the     */
+/* audio as it is made (a preview, a player) asks for the blocks.       */
+
+typedef struct StStudio StStudio;
+
+/* Open the .score at `path` as st_render_score_lib would. NULL on failure,
+ * with err filled. Everything that allocates or reads a file happens here:
+ * the samples are loaded, the effects built, the notes scheduled. */
+StStudio *st_studio_open(const char *path, int rate, const char *library, char *err, size_t errlen);
+void st_studio_close(StStudio *st);
+
+/* Render the next block: 1 to ST_BLOCK frames, fewer where a note starts
+ * or ends inside it, so that every note is sample-accurate. *left and
+ * *right point at the block, valid until the next call. Returns the frame
+ * count, or 0 once st_studio_total frames have been rendered. Does not
+ * allocate, lock or read a file. */
+int st_studio_block(StStudio *st, const float **left, const float **right);
+
+int st_studio_rate(const StStudio *st);
+int st_studio_is_loop(const StStudio *st);
+/* Frames st_studio_block renders in all, and how many it has rendered. */
+long st_studio_total(const StStudio *st);
+long st_studio_position(const StStudio *st);
+/* The frames before the score proper: the master limiter's latency and,
+ * for a loop, its warm-up passes. st_render_score drops them. */
+long st_studio_lead_in(const StStudio *st);
+/* The frames of the piece and its tail, or of one pass of a loop: what
+ * st_render_score keeps, starting at st_studio_lead_in. A loop renders a
+ * little more after them, for its seam. */
+long st_studio_length(const StStudio *st);
+
 #endif

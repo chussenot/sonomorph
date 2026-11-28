@@ -9,6 +9,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- `advanced::Studio`: the studio a block at a time. `open` does everything
+  that allocates or reads a file; `next_block` then returns up to 32 frames
+  of each channel without allocating, locking or blocking, so a score can
+  be rendered as it plays. In C: `st_studio_open`, `st_studio_block`,
+  `st_studio_close`. `render_score` is now these run to the end, and its
+  output is unchanged: all 10 probes and an 8:50 orchestral piece render
+  byte for byte as before, and `tests/studio_blocks.rs` holds the blocks
+  to the render bit for bit.
 - Patterns in a `.score`: `include <path> at=<beat> transpose=<semitones>`
   places a file of notes in time and moves its pitches, so a part that
   repeats is written once. A score without those keys reads as before, and
