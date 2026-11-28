@@ -96,3 +96,7 @@ required-features = ["render"]
 [[example]]
 name = "play"
 required-features = ["render", "output"]
+
+[[example]]
+name = "live"
+required-features = ["render-advanced", "output"]

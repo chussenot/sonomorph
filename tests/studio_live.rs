@@ -467,6 +467,75 @@ fn playing_never_allocates() {
     assert_eq!(calls, 0, "allocator calls while playing");
 }
 
+#[test]
+fn the_example_rig_plays_what_the_example_asks_of_it() {
+    let path = format!("{}/examples/rig.score", env!("CARGO_MANIFEST_DIR"));
+    let mut studio = Studio::open_live(path, None).unwrap();
+    // The rig has the desk's limiter: its lookahead is the only latency.
+    assert_eq!(studio.lead_in(), 240, "5 ms at 48 kHz");
+    for name in [
+        "kit_kick",
+        "kit_hat",
+        "kit_snare",
+        "kit_snare_wires",
+        "band_bass",
+        "synth_sequence",
+    ] {
+        let instrument = inst(&studio, name);
+        let before = db(rms(&play(&mut studio, 0.5)[12_000..]));
+        assert!(
+            before < -150.0,
+            "{name}: {before:.0} dB before it is played"
+        );
+        studio.note_on(instrument, 45.0, 110).unwrap();
+        let note = play(&mut studio, 0.1);
+        assert!(db(rms(&note)) > -60.0, "{name}: {:.1} dB", db(rms(&note)));
+        studio.note_off(instrument, 45.0);
+        // Dry signal and its room are gone in three seconds; the echo
+        // (feedback 0.35) is far below hearing by then.
+        play(&mut studio, 3.0);
+        studio.set(Target::Master, Param::Gain, -200.0).unwrap();
+        play(&mut studio, 0.5);
+        studio.set(Target::Master, Param::Gain, 0.0).unwrap();
+    }
+}
+
+/// On a machine with no sound (CI), the device is what fails, and it says
+/// so; with one, the score does. Either way opening returns, and a rig
+/// that opens can be sent to.
+#[cfg(feature = "output")]
+#[test]
+fn a_rig_on_the_audio_device_opens_or_says_why_not() {
+    use sonomorph::advanced::{LiveOutput, LiveOutputError};
+
+    match LiveOutput::open(probe_path("no_such_rig"), 16) {
+        Err(LiveOutputError::Output(err)) => println!("no device here: {err}"),
+        Err(LiveOutputError::Score(err)) => assert!(err.to_string().contains("cannot open")),
+        Ok(_) => panic!("a score that does not exist opened"),
+    }
+    match LiveOutput::open(probe_path("studio_rig"), 16) {
+        Err(LiveOutputError::Output(err)) => println!("no device here: {err}"),
+        Err(LiveOutputError::Score(err)) => panic!("the rig did not open: {err}"),
+        Ok(rig) => {
+            assert_eq!(
+                rig.names(TargetKind::Instrument),
+                ["sine", "saw", "mono", "violin"]
+            );
+            assert_eq!(rig.latency_frames(), 0);
+            let Some(Target::Instrument(sine)) = rig.find(TargetKind::Instrument, "sine") else {
+                panic!("no sine");
+            };
+            rig.send(LiveEvent::NoteOn {
+                instrument: sine,
+                pitch: A4,
+                velocity: 1,
+            })
+            .unwrap();
+            rig.control().send(LiveEvent::AllNotesOff).unwrap();
+        }
+    }
+}
+
 /// Not a check: prints how long a block takes under a heavy chord, to read
 /// with `cargo test --release ... -- --ignored --nocapture`.
 #[test]

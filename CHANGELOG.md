@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- `advanced::LiveOutput` (`render-advanced` and `output` together): a rig
+  playing on the default audio device, with `send`, `control`, `find` and
+  `latency_frames`. `examples/live.rs` plays eight bars with it, every
+  note live, on `examples/rig.score`.
 - The studio can be played. `Studio::open_live` opens a score as a rig
   that never ends; `note_on`, `note_off`, `all_notes_off` and `set` play
   it between blocks, and `advanced::live` splits it into a `LiveControl`
@@ -97,6 +101,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Changed
 
+- `device.rs`: a mixer that can fail to be built (a score that does not
+  parse) can now open a device (`Device::try_open`); `chip8::Output` and
+  `advanced::Output` open as before.
 - The device stream behind `chip8::Output` is shared with
   `advanced::Output`; `chip8::OutputError` is the same type as
   `advanced::OutputError`.

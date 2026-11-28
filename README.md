@@ -52,7 +52,7 @@ Nothing is on by default. Ask for each half where it is needed:
 | `render-advanced` | `advanced::render_score`, the studio and its library | a C compiler | `[build-dependencies]` |
 | `jam` | `chip8::JamSession`: endless seeded variations on a score | as `render` | where the variations play |
 | `midi` | `chip8::export_midi`: a score as a Standard MIDI File | as `render` | where the export runs |
-| `output` | `chip8::Output`, `advanced::Output`: a mixer on the default audio device | ALSA headers on Linux (`libasound2-dev`) | `[dependencies]` |
+| `output` | `chip8::Output`, `advanced::Output`: a mixer on the default audio device; with `render-advanced`, `advanced::LiveOutput`: the studio played live on it | ALSA headers on Linux (`libasound2-dev`) | `[dependencies]` |
 | (always) | `chip8::Mixer`, `chip8::Sound`, `chip8::mulaw`, `advanced::Mixer`, `advanced::qoa`, `advanced::fold_effect` | nothing | either |
 
 With Cargo's feature resolver (edition 2021 and later), the build
