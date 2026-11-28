@@ -54,6 +54,17 @@ impl<C: Send + 'static> Device<C> {
     where
         M: Mix<Command = C>,
     {
+        Self::try_open(|rate| Ok::<M, OutputError>(make(rate)))
+    }
+
+    /// As [`open`](Self::open), for a mixer that may fail to be built (a
+    /// score that does not parse): the device is found first, since the
+    /// mixer needs its rate, and `make`'s error comes back as it is.
+    pub(crate) fn try_open<M, E>(make: impl FnOnce(u32) -> Result<M, E>) -> Result<Self, E>
+    where
+        M: Mix<Command = C>,
+        E: From<OutputError>,
+    {
         let host = cpal::default_host();
         let device = host.default_output_device().ok_or(OutputError::NoDevice)?;
         let supported = device
@@ -61,19 +72,19 @@ impl<C: Send + 'static> Device<C> {
             .map_err(|e| OutputError::Device(e.to_string()))?;
         let config = supported.config();
         let (commands, inbox) = std::sync::mpsc::channel();
-        let mixer = make(config.sample_rate);
+        let mixer = make(config.sample_rate)?;
         let channels = usize::from(config.channels);
         let stream = match supported.sample_format() {
             SampleFormat::F32 => build::<f32, M>(&device, &config, mixer, inbox, channels),
             SampleFormat::I16 => build::<i16, M>(&device, &config, mixer, inbox, channels),
             SampleFormat::U16 => build::<u16, M>(&device, &config, mixer, inbox, channels),
             SampleFormat::I32 => build::<i32, M>(&device, &config, mixer, inbox, channels),
-            other => return Err(OutputError::UnsupportedFormat(other.to_string())),
+            other => return Err(OutputError::UnsupportedFormat(other.to_string()).into()),
         }?;
         stream
             .play()
             .map_err(|e| OutputError::Device(e.to_string()))?;
-        Ok(Self {
+        Ok::<Self, E>(Self {
             _stream: stream,
             commands,
             sample_rate: config.sample_rate,

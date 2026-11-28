@@ -94,6 +94,19 @@ pub enum TargetKind {
     Aux,
 }
 
+impl TargetKind {
+    /// The target of this kind whose name is `name`, in `names` as
+    /// [`Studio::names`] lists them.
+    pub(crate) fn find(self, names: &[String], name: &str) -> Option<Target> {
+        let index = u8::try_from(names.iter().position(|n| n == name)?).ok()?;
+        Some(match self {
+            TargetKind::Instrument => Target::Instrument(index),
+            TargetKind::Bus => Target::Bus(index),
+            TargetKind::Aux => Target::Aux(index),
+        })
+    }
+}
+
 impl Target {
     fn raw(self) -> (c_int, c_int) {
         match self {
@@ -334,13 +347,7 @@ impl Studio {
 
     /// The instrument, bus or aux return of that name.
     pub fn find(&self, kind: TargetKind, name: &str) -> Option<Target> {
-        let index = self.names(kind).iter().position(|n| n == name)?;
-        let index = u8::try_from(index).ok()?;
-        Some(match kind {
-            TargetKind::Instrument => Target::Instrument(index),
-            TargetKind::Bus => Target::Bus(index),
-            TargetKind::Aux => Target::Aux(index),
-        })
+        kind.find(&self.names(kind), name)
     }
 
     /// Starts a note on an instrument, from the next block: `pitch` is a

@@ -1,0 +1,11 @@
+# A rig for examples/live.rs: the library's desk, drum machine, band and
+# synths, and nothing to play. Opened with Studio::open_live or
+# LiveOutput::open, so it needs no length.
+score 1
+title Rig
+tempo 0 114
+seed 1
+include @library/instruments/desk.inc
+include @library/instruments/drumkit.inc
+include @library/instruments/band.inc
+include @library/instruments/electronic.inc

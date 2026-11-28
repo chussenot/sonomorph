@@ -85,10 +85,35 @@ control.send(LiveEvent::NoteOff { instrument: bass_index, pitch: 33.0 })?;
 | Mistakes | An event the studio cannot honour (no such instrument, a value out of range) is dropped and counted in `LivePlayer::refused`. |
 | Determinism | The same events at the same block positions render the same samples. |
 
+### On the audio device
+
+With the `output` feature as well, `LiveOutput` does the audio side: it
+opens the default device, opens the rig at the device's rate, and runs the
+player in the device's callback.
+
+```rust,ignore
+use sonomorph::advanced::{LiveEvent, LiveOutput, Target, TargetKind};
+
+let rig = LiveOutput::open("rig.score", 1024)?;      // sounding from here on
+let Some(Target::Instrument(kick)) = rig.find(TargetKind::Instrument, "kit_kick") else { todo!() };
+rig.send(LiveEvent::NoteOn { instrument: kick, pitch: 33.0, velocity: 120 })?;
+let from_midi_thread = rig.control();                // a clone, for another thread
+```
+
+`examples/live.rs` plays eight bars this way, every note sent as it is
+due, with a filter opening under them:
+
+```sh
+cargo run --release --example live --features render-advanced,output
+```
+
+Latency is the device's buffer plus, where the rig has a master limiter
+(the desk does), its 5 ms lookahead (`LiveOutput::latency_frames`).
+
 Not there yet: the rest of a patch (resonance, envelope times, LFOs),
-pan and send levels cannot be moved while playing; `LivePlayer` is not
-wired to `Output`, so a program brings its own audio callback; and there
-is no measurement of the worst case on an audio thread.
+pan and send levels cannot be moved while playing, and there is no
+measurement of the worst case on an audio thread. Use a release build:
+a debug build of the studio is several times slower.
 
 To play without threads, call `Studio::note_on`, `note_off` and `set`
 between calls to `next_block`.
