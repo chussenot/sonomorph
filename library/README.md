@@ -16,10 +16,18 @@ inst cello sfz=@library/samples/celli_sus.sfz attack=0.1 release=0.3
 | `instruments/desk.inc` | The mixing desk: four reverb spaces (room, stage, hall, long), a tempo-synced echo, and the group buses. Include it first. |
 | `instruments/orchestra.inc` | The orchestra, seated: strings (sustain, spiccato, tremolo, pizzicato), brass (sustain and staccato), timpani, percussion kit. Built on `samples/`. |
 | `instruments/electronic.inc` | The analog-style synth palette: bass, sequence, pads, drone, air, glass. |
+| `instruments/drumkit.inc` | A drum machine on the synth: kick, snare, clap, hats, shaker, a pitched tom. The sampled kit is orchestral; this one grooves. |
+| `instruments/band.inc` | A rhythm section's bass and keyboards on the synth: a mono bass, an electric-piano-like "piano", a clavinet-like comping voice, synth-brass stabs. |
 | `samples/` | About 25 MB of orchestral samples (16-bit mono FLAC, 44.1 kHz) and their SFZ maps. See `samples/README.md`. |
 
-The instruments came from BRYX's orchestral score (`audio/instruments/` at
-BRYX `709ca61`), unchanged. A game's own instruments (BRYX's gameplay
+The desk, the orchestra and the electronic palette came from BRYX's
+orchestral score (`audio/instruments/` at BRYX `709ca61`), unchanged. The
+drum machine and the band came from MStudio's *Filament*, where they were
+balanced against the orchestra.
+
+Three of the kit's samples (`percussion`, keys 52 to 54) are cymbal
+crescendos. To land one on a downbeat, start it this long before: 1.35 s
+(52), 3.55 s (53), 7.2 s (54). A game's own instruments (BRYX's gameplay
 effects, for one) live with the game and use the samples through
 `@library/samples/...`.
 

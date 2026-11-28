@@ -224,3 +224,57 @@ fn a_keyed_compressor_ducks_the_pad_on_each_kick() {
         );
     }
 }
+
+// SONOMORPH: the probes below are Sonomorph's own, not ported from BRYX.
+
+#[test]
+fn an_include_places_and_transposes_a_pattern() {
+    let x = probe("studio_pattern");
+    // The pattern is A4 at its beat 0 and E5 at its beat 2.
+    for (at, a4, what) in [
+        (0.0, 440.0, "as written"),
+        (2.0, 440.0, "at=4"),
+        (4.0, 220.0, "at=8 transpose=-12"),
+    ] {
+        let first = cents(pitch(&span(&x, at + 0.1, at + 0.4, None)), a4);
+        assert!(first.abs() < 1.0, "{what}: first note {first:+.2} cents");
+        let second = cents(pitch(&span(&x, at + 1.1, at + 1.4, None)), a4 * 1.5);
+        assert!(second.abs() < 3.0, "{what}: second note {second:+.2} cents");
+        let gap = db(rms(&span(&x, at + 0.6, at + 0.95, None)));
+        assert!(gap < -80.0, "{what}: {gap:.1} dB between its notes");
+    }
+}
+
+#[test]
+fn the_drum_machine_sounds_like_its_parts() {
+    let x = probe("studio_kit");
+    let kick = span(&x, 0.0, 0.25, None);
+    let hat = span(&x, 1.0, 1.1, None);
+    let snare = span(&x, 2.0, 2.2, None);
+    let bass = span(&x, 3.3, 3.9, None);
+    for (name, part) in [("kick", &kick), ("hat", &hat), ("snare", &snare)] {
+        let peak = part.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        assert!(db(peak) > -30.0, "the {name} peaks at {:.1} dB", db(peak));
+    }
+    // Low to high: the kick is nearly all body, the hat nearly all air.
+    assert!(
+        brightness(&hat) > brightness(&snare) && brightness(&snare) > brightness(&kick) * 5.0,
+        "kick {:.3}, snare {:.3}, hat {:.3}",
+        brightness(&kick),
+        brightness(&snare),
+        brightness(&hat)
+    );
+    // The kick's sweep is over in a few tens of ms; then it rings low.
+    let ring = span(&x, 0.08, 0.2, None);
+    assert!(
+        brightness(&ring) < 0.02,
+        "the kick's tail: {:.4}",
+        brightness(&ring)
+    );
+    // The bass plays its note: A1 is 55 Hz.
+    let off = cents(pitch(&bass), 55.0);
+    assert!(off.abs() < 5.0, "bass A1 is {off:+.1} cents off");
+    // And the kit is done by the time the bass enters.
+    let between = db(rms(&span(&x, 2.7, 2.95, None)));
+    assert!(between < -45.0, "{between:.1} dB before the bass");
+}

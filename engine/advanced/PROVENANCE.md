@@ -43,6 +43,13 @@ as BRYX rendered it, within 0.1%.
   `st_render_score` is unchanged, with no library.
 - **The C tests** read the samples from `library/samples/`.
 
+## What changed since
+
+- **Patterns.** `include <path> at=<beat> transpose=<semitones>` adds an
+  offset to every beat and every pitch the included file writes, through
+  nested includes. Without those keys both offsets are zero and a score
+  parses exactly as it did: `tests/studio_render.rs` passes unchanged.
+
 ## Rules
 
 - Deterministic: the same input renders the same bytes on a machine.

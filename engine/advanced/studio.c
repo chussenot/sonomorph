@@ -16,7 +16,10 @@
  *                                 delay, releases) into the start
  *   tail <seconds>                extra render after the end (no loop)
  *   seed <n>                      seed for every voice's randomness
- *   include <path>                another file (instrument libraries)
+ *   include <path> [at=<beat>] [transpose=<semitones>]
+ *                                 another file: an instrument library, or
+ *                                 (SONOMORPH) a pattern placed at <beat>,
+ *                                 its notes moved by <semitones>
  *
  *   aux <name> reverb preset=<room|stage|hall|long> [rt60= predelay=
  *       size= damping= lowcut= width= mod=] [gain=<dB>]
@@ -186,6 +189,11 @@ typedef struct {
     /* SONOMORPH: where a path written @library/... resolves (empty: such
      * a path is read as written, and fails to open). */
     char library[512];
+    /* SONOMORPH: where the file being read is placed (`include ... at=
+     * transpose=`): added to every beat and every pitch it writes. Zero
+     * outside such an include, so a score without them reads as before. */
+    double at;
+    float transpose;
 } Score;
 
 static int fail(Score *s, const char *file, int line, const char *msg, const char *arg)
@@ -458,7 +466,7 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
     if (!strcmp(cmd, "seed") && nt > 1) { s->seed = (uint32_t)strtoul(tok[1], NULL, 10); return 0; }
     if (!strcmp(cmd, "tempo") && nt > 2) {
         if (s->ntempo == MAX_TEMPO) return fail(s, file, ln, "too many tempo changes", NULL);
-        s->tempo_beat[s->ntempo] = atof(tok[1]);
+        s->tempo_beat[s->ntempo] = atof(tok[1]) + s->at;
         s->tempo_bpm[s->ntempo] = atof(tok[2]);
         if (s->tempo_bpm[s->ntempo] <= 0) return fail(s, file, ln, "bad tempo", tok[2]);
         s->ntempo++;
@@ -468,7 +476,26 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         char p[1024];
         if (depth >= MAX_DEPTH) return fail(s, file, ln, "include nested too deep", tok[1]);
         join(s, dir, tok[1], p, sizeof p);
-        return parse_file(s, p, depth + 1);
+        /* SONOMORPH: a pattern is a file of notes written from beat 0;
+         * `at=` and `transpose=` place it. They add up through nested
+         * includes and end with the file. */
+        double at = s->at;
+        float transpose = s->transpose;
+        for (int i = 2; i < nt; i++) {
+            char *eq = strchr(tok[i], '=');
+            char *end;
+            if (!eq) return fail(s, file, ln, "expected key=value", tok[i]);
+            *eq = 0;
+            double v = strtod(eq + 1, &end);
+            if (end == eq + 1 || *end) return fail(s, file, ln, "bad number", eq + 1);
+            if (!strcmp(tok[i], "at")) s->at = at + v;
+            else if (!strcmp(tok[i], "transpose")) s->transpose = transpose + (float)v;
+            else return fail(s, file, ln, "unknown include key", tok[i]);
+        }
+        int rc = parse_file(s, p, depth + 1);
+        s->at = at;
+        s->transpose = transpose;
+        return rc;
     }
 
     if (!strcmp(cmd, "aux") && nt > 2) {
@@ -619,6 +646,9 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         if (n.inst < 0) return fail(s, file, ln, "unknown instrument", tok[3]);
         if (n.pitch < 0) return fail(s, file, ln, "bad pitch", tok[4]);
         if (n.vel < 1 || n.vel > 127 || n.dur <= 0) return fail(s, file, ln, "bad velocity or length", NULL);
+        n.beat += s->at;            /* SONOMORPH: the include's placement */
+        n.pitch += s->transpose;
+        if (n.beat < 0 || n.pitch < 0) return fail(s, file, ln, "note placed before beat 0 or below pitch 0", NULL);
         return add_note(s, n);
     }
 
@@ -638,8 +668,8 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         else if (!strcmp(param, "cutoff") && r.tkind == T_INST) r.param = P_CUTOFF;
         else if (!strcmp(param, "pitch") && r.tkind == T_INST) r.param = P_PITCH;
         else return fail(s, file, ln, "unknown ramp parameter", param);
-        r.b0 = atof(tok[2]);
-        r.b1 = atof(tok[3]);
+        r.b0 = atof(tok[2]) + s->at;
+        r.b1 = atof(tok[3]) + s->at;
         r.v0 = (float)atof(tok[4]);
         r.v1 = (float)atof(tok[5]);
         r.smooth = nt > 6 && !strcmp(tok[6], "smooth");
