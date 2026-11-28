@@ -9,6 +9,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- Patterns in a `.score`: `include <path> at=<beat> transpose=<semitones>`
+  places a file of notes in time and moves its pitches, so a part that
+  repeats is written once. A score without those keys reads as before, and
+  every probe's fingerprint is unchanged.
+- `library/instruments/drumkit.inc` (a drum machine on the synth) and
+  `library/instruments/band.inc` (bass, "piano", clavinet-like and stab
+  voices), from MStudio's *Filament*; two probes measure them and the
+  pattern include (`tests/studio_probes.rs`).
+- `docs/advanced.md`: patterns, the two palettes, and the studio's limits.
 - `sonomorph::advanced` (in development), extracted from BRYX's
   orchestral-score branch (`709ca61`):
   - the studio (`engine/advanced/`), behind `render_score` and the

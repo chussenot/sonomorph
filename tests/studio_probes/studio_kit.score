@@ -1,0 +1,15 @@
+# Studio probe: the library's drum machine and band. A kick (beat 0), a
+# closed hat (beat 2), a snare with its wires (beat 4), then a bass note
+# (A1, beats 6-8). 120 BPM: a beat is 0.5 s.
+score 1
+tempo 0 120
+length 10
+tail 0.5
+include @library/instruments/desk.inc
+include @library/instruments/drumkit.inc
+include @library/instruments/band.inc
+note 0 0.4 kit_kick A1 120
+note 2 0.1 kit_hat 60 110
+note 4 0.3 kit_snare G3 110
+note 4 0.3 kit_snare_wires 60 110
+note 6 2 band_bass A1 110

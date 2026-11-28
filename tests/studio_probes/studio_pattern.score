@@ -1,0 +1,12 @@
+# Studio probe: `include ... at= transpose=` places a pattern. The same two
+# notes (A4 then E5, two beats apart) three times: as written, at beat 4,
+# and at beat 8 an octave down. 120 BPM: a beat is 0.5 s. Beats 1-2, 3-4
+# and so on are silent.
+score 1
+tempo 0 120
+length 12
+tail 0.5
+inst sine synth wave=sine attack=0.01 decay=0 sustain=1 release=0.03
+include patterns/two_notes.inc
+include patterns/two_notes.inc at=4
+include patterns/two_notes.inc at=8 transpose=-12
