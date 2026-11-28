@@ -144,8 +144,9 @@ CI runs these on Linux. The tests:
 - what an editor reads and plays (`tests/song.rs`, `tests/jam.rs`,
   `tests/midi.rs`);
 - the studio's probes and render contract (`tests/studio_probes.rs`,
-  `tests/studio_render.rs`), and its blocks against its render
-  (`tests/studio_blocks.rs`), with golden fingerprints, and its C
+  `tests/studio_render.rs`), its blocks against its render
+  (`tests/studio_blocks.rs`), and the studio played live
+  (`tests/studio_live.rs`), with golden fingerprints, and its C
   modules' own checks (`engine/advanced/tests/`, run by CI);
 - that neither mixer allocates on the callback's path (`tests/no_alloc.rs`);
 - the mixers, the codecs and the effect fold, as unit tests.

@@ -1,0 +1,514 @@
+//! The studio played from outside (`Studio::open_live`, `advanced::live`):
+//! notes sound when they are played and at their pitch, parameters move
+//! without stepping, and none of it allocates where an audio callback runs.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use sonomorph::advanced::{
+    live, render_score, LiveEvent, Param, QueueFull, Refused, Studio, Target, TargetKind,
+};
+
+/// Counts this thread's allocator calls, as `no_alloc.rs` does.
+struct Counting;
+
+thread_local! {
+    static CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+// SAFETY: forwards to the system allocator; the counter is thread-local.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+const RATE: f64 = 48_000.0;
+const A4: f32 = 69.0;
+
+fn probe_path(name: &str) -> String {
+    format!(
+        "{}/tests/studio_probes/{name}.score",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+fn rig() -> Studio {
+    Studio::open_live(probe_path("studio_rig"), None).unwrap()
+}
+
+fn inst(studio: &Studio, name: &str) -> u8 {
+    match studio.find(TargetKind::Instrument, name) {
+        Some(Target::Instrument(index)) => index,
+        other => panic!("{name}: {other:?}"),
+    }
+}
+
+/// The next `seconds` of a studio, as the mean of its channels.
+fn play(studio: &mut Studio, seconds: f64) -> Vec<f64> {
+    let want = (seconds * RATE) as usize;
+    let mut out = Vec::with_capacity(want + 32);
+    while out.len() < want {
+        let (left, right) = studio.next_block().expect("a live studio never ends");
+        out.extend(
+            left.iter()
+                .zip(right)
+                .map(|(l, r)| (f64::from(*l) + f64::from(*r)) * 0.5),
+        );
+    }
+    out
+}
+
+fn rms(x: &[f64]) -> f64 {
+    (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt()
+}
+
+fn db(v: f64) -> f64 {
+    20.0 * v.max(1e-12).log10()
+}
+
+fn brightness(x: &[f64]) -> f64 {
+    let diff: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect();
+    rms(&diff) / rms(x)
+}
+
+/// The fundamental in Hz, 50..2000 Hz, by autocorrelation.
+fn pitch(x: &[f64]) -> f64 {
+    let (lo, hi) = ((RATE / 2_000.0) as usize, (RATE / 50.0) as usize);
+    let ac = |lag: usize| -> f64 { x.iter().zip(&x[lag..]).map(|(a, b)| a * b).sum() };
+    let best = (lo..hi).max_by(|&a, &b| ac(a).total_cmp(&ac(b))).unwrap();
+    let (a, b, c) = (ac(best - 1), ac(best), ac(best + 1));
+    RATE / (best as f64 + 0.5 * (a - c) / (a - 2.0 * b + c))
+}
+
+fn cents(hz: f64, reference: f64) -> f64 {
+    1_200.0 * (hz / reference).log2()
+}
+
+#[test]
+fn a_rig_is_silent_until_played_and_a_note_sounds_at_once_at_its_pitch() {
+    let mut studio = rig();
+    assert!(studio.is_live());
+    assert_eq!(
+        studio.names(TargetKind::Instrument),
+        ["sine", "saw", "mono", "violin"]
+    );
+    assert_eq!(studio.names(TargetKind::Bus), ["keys"]);
+    assert_eq!(studio.lead_in(), 0, "no limiter in the rig: no latency");
+    assert_eq!(rms(&play(&mut studio, 0.1)), 0.0);
+
+    let sine = inst(&studio, "sine");
+    studio.note_on(sine, A4, 100).unwrap();
+    let note = play(&mut studio, 0.5);
+    // It starts in the very next block: within a millisecond.
+    assert!(note[..48].iter().any(|v| v.abs() > 1e-4), "silent at first");
+    let off = cents(pitch(&note[4_800..]), 440.0);
+    assert!(off.abs() < 1.0, "A4 is {off:+.2} cents off");
+
+    assert_eq!(studio.note_off(sine, A4), 1);
+    assert_eq!(studio.note_off(sine, A4), 0, "already released");
+    let tail = play(&mut studio, 0.3);
+    assert!(db(rms(&tail[9_600..])) < -100.0, "it stops");
+}
+
+#[test]
+fn chords_are_notes_released_one_by_one() {
+    let mut studio = rig();
+    let sine = inst(&studio, "sine");
+    for key in [A4, A4 + 7.0] {
+        studio.note_on(sine, key, 100).unwrap();
+    }
+    let both = rms(&play(&mut studio, 0.3)[4_800..]);
+    assert_eq!(studio.note_off(sine, A4), 1);
+    let one = play(&mut studio, 0.3);
+    let fifth = cents(pitch(&one[4_800..]), 440.0 * 2f64.powf(7.0 / 12.0));
+    assert!(fifth.abs() < 1.0, "the fifth is left: {fifth:+.2} cents");
+    assert!(rms(&one[4_800..]) < both * 0.8);
+    studio.all_notes_off();
+    assert!(db(rms(&play(&mut studio, 0.3)[9_600..])) < -100.0);
+}
+
+#[test]
+fn a_mono_instrument_glides_and_answers_to_its_last_pitch() {
+    let mut studio = rig();
+    let mono = inst(&studio, "mono");
+    studio.note_on(mono, A4, 100).unwrap();
+    play(&mut studio, 0.2);
+    studio.note_on(mono, A4 + 12.0, 100).unwrap();
+    let after = play(&mut studio, 0.4);
+    let level = rms(&after[9_600..]);
+    let off = cents(pitch(&after[9_600..]), 880.0);
+    assert!(off.abs() < 1.0, "one voice, an octave up: {off:+.2} cents");
+    assert_eq!(studio.note_off(mono, A4), 0, "it left A4 behind");
+    assert!((rms(&play(&mut studio, 0.1)) / level - 1.0).abs() < 0.05);
+    assert_eq!(studio.note_off(mono, A4 + 12.0), 1);
+    assert!(db(rms(&play(&mut studio, 0.3)[9_600..])) < -100.0);
+}
+
+#[test]
+fn parameters_move_what_they_name() {
+    let mut studio = rig();
+    let saw = inst(&studio, "saw");
+    studio.note_on(saw, A4 - 12.0, 100).unwrap();
+    let before = play(&mut studio, 0.4)[4_800..].to_vec();
+
+    // Cutoff, in octaves: the filter opens and the saw brightens.
+    studio
+        .set(Target::Instrument(saw), Param::Cutoff, 3.0)
+        .unwrap();
+    let open = play(&mut studio, 0.4)[4_800..].to_vec();
+    assert!(
+        brightness(&open) > brightness(&before) * 2.0,
+        "{:.3} vs {:.3}",
+        brightness(&open),
+        brightness(&before)
+    );
+
+    // Pitch, in cents.
+    studio
+        .set(Target::Instrument(saw), Param::Pitch, 1_200.0)
+        .unwrap();
+    let up = play(&mut studio, 0.4)[4_800..].to_vec();
+    let off = cents(pitch(&up), 440.0);
+    assert!(off.abs() < 2.0, "an octave up: {off:+.2} cents");
+
+    // Gain, in dB: on the instrument, its bus and the master alike.
+    let bus = studio.find(TargetKind::Bus, "keys").unwrap();
+    for target in [Target::Instrument(saw), bus, Target::Master] {
+        let was = db(rms(&play(&mut studio, 0.2)[4_800..]));
+        studio.set(target, Param::Gain, -12.0).unwrap();
+        let now = db(rms(&play(&mut studio, 0.3)[9_600..]));
+        assert!(
+            (was - now - 12.0).abs() < 0.3,
+            "{target:?}: {:.2} dB",
+            was - now
+        );
+        studio.set(target, Param::Gain, 0.0).unwrap();
+        play(&mut studio, 0.2);
+    }
+}
+
+#[test]
+fn a_parameter_gets_there_smoothly_not_in_one_step() {
+    let mut studio = rig();
+    let sine = inst(&studio, "sine");
+    studio.note_on(sine, A4, 100).unwrap();
+    let steady = play(&mut studio, 0.2);
+    let peak = steady[4_800..].iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    studio.set(Target::Master, Param::Gain, -60.0).unwrap();
+    let fall = play(&mut studio, 0.2);
+    // A millisecond in, most of the level is still there; 100 ms in, none.
+    let early = fall[..48].iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    assert!(
+        early > peak * 0.5,
+        "it dropped at once: {early:.3} of {peak:.3}"
+    );
+    assert!(db(rms(&fall[4_800..])) < db(rms(&steady[4_800..])) - 55.0);
+    // No sample jumps by more than the sine itself moves at full level.
+    let slope = |x: &[f64]| {
+        x.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f64::max)
+    };
+    assert!(slope(&fall) <= slope(&steady) * 1.05, "a step in the fall");
+}
+
+#[test]
+fn what_cannot_be_is_refused_and_changes_nothing() {
+    let mut studio = rig();
+    let sine = inst(&studio, "sine");
+    assert_eq!(
+        studio.note_on(200, A4, 100),
+        Err(Refused),
+        "no such instrument"
+    );
+    assert_eq!(studio.note_on(sine, A4, 0), Err(Refused), "velocity 0");
+    assert_eq!(studio.note_on(sine, A4, 128), Err(Refused));
+    assert_eq!(studio.note_on(sine, -1.0, 100), Err(Refused));
+    assert_eq!(studio.note_on(sine, f32::NAN, 100), Err(Refused));
+    let bus = studio.find(TargetKind::Bus, "keys").unwrap();
+    assert_eq!(
+        studio.set(bus, Param::Cutoff, 1.0),
+        Err(Refused),
+        "a bus has no filter"
+    );
+    assert_eq!(studio.set(Target::Master, Param::Pitch, 1.0), Err(Refused));
+    assert_eq!(studio.set(Target::Bus(9), Param::Gain, 1.0), Err(Refused));
+    assert_eq!(
+        studio.set(Target::Master, Param::Gain, f32::NAN),
+        Err(Refused)
+    );
+    assert_eq!(studio.find(TargetKind::Instrument, "tuba"), None);
+    assert_eq!(rms(&play(&mut studio, 0.1)), 0.0);
+
+    // A studio opened to render a piece is not an instrument.
+    let mut piece = Studio::open(probe_path("studio_tuning"), None).unwrap();
+    assert!(!piece.is_live());
+    assert_eq!(piece.note_on(0, A4, 100), Err(Refused));
+    assert_eq!(piece.set(Target::Master, Param::Gain, -6.0), Err(Refused));
+    // And a rig is not a piece: it has no length to render to.
+    let err = render_score(probe_path("studio_rig"), None).unwrap_err();
+    assert!(err.to_string().contains("missing length"), "{err}");
+}
+
+#[test]
+fn the_same_performance_sounds_the_same() {
+    let perform = || {
+        let mut studio = rig();
+        let (saw, violin) = (inst(&studio, "saw"), inst(&studio, "violin"));
+        let mut out = Vec::new();
+        studio.note_on(violin, A4, 90).unwrap();
+        out.extend(play(&mut studio, 0.2));
+        studio.note_on(saw, A4 - 24.0, 110).unwrap();
+        studio
+            .set(Target::Instrument(saw), Param::Cutoff, 2.0)
+            .unwrap();
+        out.extend(play(&mut studio, 0.2));
+        studio.note_off(violin, A4);
+        out.extend(play(&mut studio, 0.2));
+        out
+    };
+    let (a, b) = (perform(), perform());
+    assert!(rms(&a) > 0.01);
+    assert!(a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()));
+}
+
+#[test]
+fn a_score_with_notes_is_a_backing_that_plays_once_and_never_ends() {
+    // studio_tuning: a violin A4 for 3.5 beats, then a sine; 4.5 s in all.
+    let piece = render_score(probe_path("studio_tuning"), None).unwrap();
+    let mut studio = Studio::open_live(probe_path("studio_tuning"), None).unwrap();
+    let backing = play(&mut studio, 1.0);
+    assert!(
+        db(rms(&backing[24_000..])) > -40.0,
+        "the score's violin plays"
+    );
+    // Play over it.
+    let sine = inst(&studio, "sine");
+    studio.note_on(sine, A4 + 12.0, 100).unwrap();
+    play(&mut studio, 0.2);
+    assert_eq!(studio.note_off(sine, A4 + 12.0), 1);
+    // Long past the piece's end it is still rendering: silence, not `None`.
+    play(&mut studio, 6.0);
+    assert!(studio.position() > piece.frame_count());
+    assert_eq!(rms(&play(&mut studio, 0.1)), 0.0);
+}
+
+#[test]
+fn the_player_fills_any_buffer_with_what_the_studio_renders() {
+    // Reference: the studio's own blocks, one note from the first frame.
+    let mut direct = rig();
+    let sine = inst(&direct, "sine");
+    direct.note_on(sine, A4, 100).unwrap();
+    let mut expected = Vec::new();
+    while expected.len() < 4_000 {
+        let (l, r) = direct.next_block().unwrap();
+        for (l, r) in l.iter().zip(r) {
+            expected.extend([*l, *r]);
+        }
+    }
+    // The player, asked in buffers that share no edge with a block.
+    let (control, mut player) = live(rig(), 16);
+    control
+        .send(LiveEvent::NoteOn {
+            instrument: sine,
+            pitch: A4,
+            velocity: 100,
+        })
+        .unwrap();
+    let mut got = Vec::new();
+    for frames in [1, 7, 100, 33, 500, 64, 31, 1_000].iter().cycle() {
+        let mut buffer = vec![9.0_f32; frames * 2];
+        player.render(&mut buffer, 2);
+        got.extend(buffer);
+        if got.len() >= 4_000 {
+            break;
+        }
+    }
+    assert!(got[..4_000]
+        .iter()
+        .zip(&expected)
+        .all(|(a, b)| a.to_bits() == b.to_bits()));
+    assert_eq!(player.refused(), 0);
+
+    // One channel is the mean; channels past the second are silent.
+    let (control, mut player) = live(rig(), 16);
+    control
+        .send(LiveEvent::NoteOn {
+            instrument: sine,
+            pitch: A4,
+            velocity: 100,
+        })
+        .unwrap();
+    let mut mono = vec![9.0_f32; 500];
+    player.render(&mut mono, 1);
+    assert!(mono
+        .iter()
+        .zip(expected.chunks(2))
+        .all(|(m, lr)| *m == (lr[0] + lr[1]) * 0.5));
+    let mut quad = vec![9.0_f32; 400];
+    player.render(&mut quad, 4);
+    assert!(quad.chunks(4).all(|f| f[2] == 0.0 && f[3] == 0.0));
+    assert!(quad.chunks(4).any(|f| f[0] != 0.0));
+}
+
+#[test]
+fn events_cross_threads_through_a_queue_that_never_blocks() {
+    let (control, mut player) = live(rig(), 2);
+    let sine = inst(player.studio(), "sine");
+    let note = LiveEvent::NoteOn {
+        instrument: sine,
+        pitch: A4,
+        velocity: 100,
+    };
+    // A full queue says so at once.
+    assert_eq!(control.send(note), Ok(()));
+    assert_eq!(control.send(LiveEvent::AllNotesOff), Ok(()));
+    assert_eq!(control.send(note), Err(QueueFull));
+    let mut buffer = vec![0.0_f32; 9_600];
+    player.render(&mut buffer, 2);
+    // The player drained it: there is room again, from any thread.
+    let remote = control.clone();
+    std::thread::spawn(move || {
+        remote.send(note).unwrap();
+        remote
+            .send(LiveEvent::Set {
+                target: Target::Master,
+                param: Param::Gain,
+                value: -6.0,
+            })
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+    player.render(&mut buffer, 2);
+    assert!(buffer.iter().any(|s| s.abs() > 0.05));
+    // A mistake in a mapping is counted, and nothing else happens.
+    control
+        .send(LiveEvent::NoteOn {
+            instrument: 99,
+            pitch: A4,
+            velocity: 100,
+        })
+        .unwrap();
+    player.render(&mut buffer, 2);
+    assert_eq!(player.refused(), 1);
+    // With the player gone, sending fails instead of piling up.
+    drop(player);
+    assert_eq!(control.send(note), Err(QueueFull));
+}
+
+#[test]
+fn playing_never_allocates() {
+    let (control, mut player) = live(rig(), 64);
+    let studio = player.studio();
+    let (saw, violin, mono) = (
+        inst(studio, "saw"),
+        inst(studio, "violin"),
+        inst(studio, "mono"),
+    );
+    let mut buffer = vec![0.0_f32; 512];
+    player.render(&mut buffer, 2); // the first call, like every other
+    let before = CALLS.with(Cell::get);
+    let mut peak = 0.0_f32;
+    for round in 0..40_u8 {
+        let key = A4 - 12.0 + f32::from(round % 12);
+        // Synth and sampled notes, a mono glide, parameters, releases.
+        for event in [
+            LiveEvent::NoteOn {
+                instrument: saw,
+                pitch: key,
+                velocity: 100,
+            },
+            LiveEvent::NoteOn {
+                instrument: violin,
+                pitch: key,
+                velocity: 60 + round,
+            },
+            LiveEvent::NoteOn {
+                instrument: mono,
+                pitch: key + 12.0,
+                velocity: 90,
+            },
+            LiveEvent::Set {
+                target: Target::Instrument(saw),
+                param: Param::Cutoff,
+                value: f32::from(round) * 0.1,
+            },
+            LiveEvent::Set {
+                target: Target::Master,
+                param: Param::Gain,
+                value: -6.0,
+            },
+        ] {
+            control.send(event).unwrap();
+        }
+        player.render(&mut buffer, 2);
+        if round % 3 == 2 {
+            control.send(LiveEvent::AllNotesOff).unwrap();
+        }
+        peak = buffer.iter().fold(peak, |m, s| m.max(s.abs()));
+    }
+    let calls = CALLS.with(Cell::get) - before;
+    assert!(peak > 0.05, "it played: {peak}");
+    assert_eq!(player.refused(), 0);
+    assert_eq!(calls, 0, "allocator calls while playing");
+}
+
+/// Not a check: prints how long a block takes under a heavy chord, to read
+/// with `cargo test --release ... -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a test"]
+fn how_long_a_block_takes() {
+    let path = format!(
+        "{}/tests/studio_probes/studio_limiter.score",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut studio = Studio::open_live(path, None).unwrap();
+    let names = studio.names(TargetKind::Instrument);
+    let pad = names.iter().position(|n| n == "synth_pad").unwrap() as u8;
+    let strings = names.iter().position(|n| n == "strings_high").unwrap() as u8;
+    for k in 0..12_u8 {
+        studio.note_on(pad, 48.0 + f32::from(k) * 2.0, 110).unwrap();
+        studio.note_on(strings, 60.0 + f32::from(k), 110).unwrap();
+    }
+    let mut times = Vec::new();
+    let mut frames = 0;
+    while frames < 48_000 * 4 {
+        let start = std::time::Instant::now();
+        let n = studio.next_block().unwrap().0.len();
+        times.push(start.elapsed().as_secs_f64() / n as f64 * 32.0);
+        frames += n;
+    }
+    let worst_at = (0..times.len())
+        .max_by(|&a, &b| times[a].total_cmp(&times[b]))
+        .unwrap();
+    println!(
+        "worst block is number {worst_at} of {}; the first took {:.0} us",
+        times.len(),
+        times[0] * 1e6
+    );
+    times.sort_by(f64::total_cmp);
+    let budget = 32.0 / 48_000.0;
+    let at = |q: f64| times[((times.len() - 1) as f64 * q) as usize];
+    println!(
+        "32 frames are {:.0} us of audio. Per 32 frames: median {:.0} us, 99% {:.0} us, worst {:.0} us ({:.0}% of real time at worst)",
+        budget * 1e6,
+        at(0.5) * 1e6,
+        at(0.99) * 1e6,
+        at(1.0) * 1e6,
+        at(1.0) / budget * 100.0
+    );
+}

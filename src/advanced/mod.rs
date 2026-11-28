@@ -22,6 +22,8 @@
 //! The `.score` language is described in `docs/advanced.md`.
 
 mod effect;
+#[cfg(feature = "render-advanced")]
+mod live;
 mod mixer;
 #[cfg(feature = "output")]
 mod output;
@@ -36,10 +38,12 @@ pub use crate::chip8::{Command, MixerConfig};
 #[cfg(feature = "output")]
 pub use crate::device::OutputError;
 pub use effect::fold_effect;
+#[cfg(feature = "render-advanced")]
+pub use live::{live, LiveControl, LiveEvent, LivePlayer, QueueFull};
 pub use mixer::{Clip, Mixer, Sound};
 #[cfg(feature = "output")]
 pub use output::Output;
 #[cfg(feature = "render-advanced")]
 pub use render::{render_score, render_score_with, Render, RenderError, LIBRARY};
 #[cfg(feature = "render-advanced")]
-pub use studio::{Studio, BLOCK_FRAMES};
+pub use studio::{Param, Refused, Studio, Target, TargetKind, BLOCK_FRAMES};

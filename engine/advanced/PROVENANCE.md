@@ -54,6 +54,14 @@ as BRYX rendered it, within 0.1%.
   `StStudio`, which also holds what were the loop's locals. No arithmetic
   changed: every probe and BRYX-sized scores were compared byte for byte
   with the function before the split.
+- **Played from outside.** `st_studio_open_live` opens a score with no
+  end; `st_studio_note_on` / `_note_off` start and release voices between
+  blocks, and `st_studio_set` moves an offset that is added to a lane's
+  value. Starting a note moved out of the event loop into `voice_on`,
+  shared by the score's notes and live ones; lanes are read through
+  `lane_live`, which is the lane alone unless the studio is live. A studio
+  that is not live takes none of the new paths: every probe and an 8:50
+  score still render byte for byte as before.
 - **Patterns.** `include <path> at=<beat> transpose=<semitones>` adds an
   offset to every beat and every pitch the included file writes, through
   nested includes. Without those keys both offsets are zero and a score

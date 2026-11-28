@@ -9,6 +9,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- The studio can be played. `Studio::open_live` opens a score as a rig
+  that never ends; `note_on`, `note_off`, `all_notes_off` and `set` play
+  it between blocks, and `advanced::live` splits it into a `LiveControl`
+  (a bounded queue of `LiveEvent`s, from any thread) and a `LivePlayer`
+  (fills any buffer, for an audio callback). Live parameters are the
+  three a `ramp` automates (gain, cutoff, pitch), smoothed over about
+  8 ms. In C: `st_studio_open_live`, `st_studio_note_on`,
+  `st_studio_note_off`, `st_studio_all_off`, `st_studio_set` and the
+  name lookups. Playing does not allocate (`tests/studio_live.rs`), and
+  offline renders are unchanged, byte for byte.
 - `advanced::Studio`: the studio a block at a time. `open` does everything
   that allocates or reads a file; `next_block` then returns up to 32 frames
   of each channel without allocating, locking or blocking, so a score can

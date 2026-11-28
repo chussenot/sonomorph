@@ -57,6 +57,7 @@
  * the sends and feed the master; master gain, compressor and limiter.
  */
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,6 +163,8 @@ typedef struct {
     int released;
     long started;
     int fade_left;          /* > 0: a stolen voice fading out over FADE frames */
+    int live;               /* SONOMORPH: started by st_studio_note_on, not the score */
+    float key;              /* the pitch a live voice answers to in note_off */
     StSynthVoice syn;
     StSamplerVoice smp;
 } Voice;
@@ -814,7 +817,91 @@ struct StStudio {
                             * warm-up passes and the limiter's latency */
     long keep_frames;      /* the piece and its tail, or the loop */
     long overlap;          /* a loop's seam, rendered past its end */
+    /* SONOMORPH: played from outside (st_studio_open_live). Offsets added
+     * to the lanes, by target kind, index and parameter: where each is
+     * now, and where it was last told to go. They move there over a few
+     * milliseconds, so a turned knob does not step. */
+    int live;
+    uint32_t live_notes;   /* how many live notes so far: their seeds */
+    float live_now[4][MAX_INST][P_COUNT];
+    float live_next[4][MAX_INST][P_COUNT];
+    float live_goal[4][MAX_INST][P_COUNT];
 };
+
+/* A lane's value with the live offset: at the block's start (end = 0) or
+ * its end. Not live: the lane alone, as it always was. */
+static float lane_live(const StStudio *st, int tkind, int index, int param, double beat, int end)
+{
+    float v = lane(&st->s, tkind, index, param, beat, 0.0f);
+    if (!st->live) return v;
+    return v + (end ? st->live_next : st->live_now)[tkind][index][param];
+}
+
+/* Start a note on an instrument: the score's, or a live one. */
+static void voice_on(StStudio *st, int inst, float pitch, int vel, unsigned rr, uint32_t seed,
+                     int note, int pass, int live)
+{
+    Score *const sp = &st->s;
+    Voice *const voices = st->voices;
+    Inst *in = &sp->inst[inst];
+    const float R = st->R;
+    const int fade = st->fade;
+    /* A mono synth glides into a held note instead of starting one. */
+    if (in->kind == KIND_SYNTH && in->synth.mono) {
+        Voice *held = NULL;
+        for (int v = 0; v < MAX_VOICES; v++)
+            if (voices[v].active && voices[v].inst == inst && !voices[v].released) held = &voices[v];
+        if (held) {
+            st_synth_legato(&held->syn, pitch, vel / 127.0f);
+            held->note = note;
+            held->pass = pass;
+            held->live = live;
+            held->key = pitch;
+            return;
+        }
+    }
+    /* Polyphony: past the instrument's limit its oldest voice
+     * (released ones first) is stolen. A stolen voice fades out over
+     * FADE frames in its own slot while the new note takes a free
+     * one, so stealing never clicks; only with no free slot left is
+     * a voice cut outright (the oldest of all). */
+    int count = 0, oldest = -1, oldest_rel = -1, slot = -1;
+    for (int v = 0; v < MAX_VOICES; v++) {
+        Voice *vc = &voices[v];
+        if (!vc->active) { if (slot < 0) slot = v; continue; }
+        if (vc->inst != inst || vc->fade_left > 0) continue;
+        count++;
+        if (oldest < 0 || vc->started < voices[oldest].started) oldest = v;
+        if (vc->released && (oldest_rel < 0 || vc->started < voices[oldest_rel].started)) oldest_rel = v;
+    }
+    if (count >= in->poly) {
+        int victim = oldest_rel >= 0 ? oldest_rel : oldest;
+        if (slot >= 0) {
+            voices[victim].released = 1;
+            voices[victim].fade_left = fade;
+        } else {
+            slot = victim;
+        }
+    }
+    if (slot < 0) {
+        for (int v = 0; v < MAX_VOICES; v++)
+            if (slot < 0 || voices[v].started < voices[slot].started) slot = v;
+    }
+    Voice *vc = &voices[slot];
+    memset(vc, 0, sizeof *vc);
+    vc->inst = inst;
+    vc->note = note;
+    vc->pass = pass;
+    vc->live = live;
+    vc->key = pitch;
+    vc->started = st->pos;
+    if (in->kind == KIND_SYNTH) {
+        st_synth_start(&vc->syn, &in->synth, R, pitch, vel / 127.0f, seed);
+        vc->active = 1;
+    } else {
+        vc->active = st_sampler_start(&vc->smp, in->set, &in->samp, R, pitch, vel, rr, seed);
+    }
+}
 
 void st_studio_close(StStudio *st)
 {
@@ -825,7 +912,8 @@ void st_studio_close(StStudio *st)
     free(st);
 }
 
-StStudio *st_studio_open(const char *path, int rate, const char *library, char *err, size_t errlen)
+static StStudio *studio_open(const char *path, int rate, const char *library, int live,
+                             char *err, size_t errlen)
 {
     StStudio *st = calloc(1, sizeof *st);
     if (!st) {
@@ -843,7 +931,11 @@ StStudio *st_studio_open(const char *path, int rate, const char *library, char *
     if (rate > 0) sp->rate = rate;
     if (!sp->ntempo) { sp->tempo_beat[0] = 0; sp->tempo_bpm[0] = 120; sp->ntempo = 1; }
     sort_tempo(sp);
-    if (sp->length <= 0) { fail(sp, path, 0, "missing length", NULL); goto fail; }
+    /* SONOMORPH: played live, a score has no end and does not loop; what
+     * notes it holds play once, from the start, under the player's. */
+    st->live = live;
+    if (live) { sp->loop = 0; if (sp->length < 0) sp->length = 0; }
+    else if (sp->length <= 0) { fail(sp, path, 0, "missing length", NULL); goto fail; }
     const float R = (float)sp->rate;
     st->R = R;
 
@@ -953,6 +1045,10 @@ StStudio *st_studio_open(const char *path, int rate, const char *library, char *
         if (ev[i].on && ev[i].pass == 0) sp->notes[ev[i].note].rr = sp->inst[sp->notes[ev[i].note].inst].rr++;
 
 
+    if (live) {
+        total = LONG_MAX;
+        keep_frames = total - keep_from;
+    }
     st->nev = nev;
     st->len_secs = len_secs;
     st->total = total;
@@ -966,6 +1062,92 @@ StStudio *st_studio_open(const char *path, int rate, const char *library, char *
 fail:
     st_studio_close(st);
     return NULL;
+}
+
+StStudio *st_studio_open(const char *path, int rate, const char *library, char *err, size_t errlen)
+{
+    return studio_open(path, rate, library, 0, err, errlen);
+}
+
+StStudio *st_studio_open_live(const char *path, int rate, const char *library, char *err, size_t errlen)
+{
+    return studio_open(path, rate, library, 1, err, errlen);
+}
+
+int st_studio_count(const StStudio *st, int target)
+{
+    switch (target) {
+    case T_INST: return st->s.ninst;
+    case T_BUS: return st->s.nbus;
+    case T_AUX: return st->s.naux;
+    case T_MASTER: return 1;
+    default: return 0;
+    }
+}
+
+const char *st_studio_name(const StStudio *st, int target, int index)
+{
+    if (index < 0 || index >= st_studio_count(st, target)) return NULL;
+    switch (target) {
+    case T_INST: return st->s.inst[index].name;
+    case T_BUS: return st->s.bus[index].name;
+    case T_AUX: return st->s.aux[index].name;
+    default: return "master";
+    }
+}
+
+int st_studio_find(const StStudio *st, int target, const char *name)
+{
+    for (int i = 0; i < st_studio_count(st, target); i++)
+        if (!strcmp(st_studio_name(st, target, i), name)) return i;
+    return -1;
+}
+
+int st_studio_note_on(StStudio *st, int inst, float pitch, int velocity)
+{
+    if (!st->live || inst < 0 || inst >= st->s.ninst) return -1;
+    if (!(pitch >= 0.0f && pitch <= 127.0f) || velocity < 1 || velocity > 127) return -1;
+    Inst *in = &st->s.inst[inst];
+    /* Live notes continue the instrument's round robin and take seeds of
+     * their own, in the order played: the same performance, the same sound. */
+    uint32_t seed = mix_seed(st->s.seed, 0x80000000u + st->live_notes++);
+    voice_on(st, inst, pitch, velocity, in->rr++, seed, -1, 0, 1);
+    return 0;
+}
+
+int st_studio_note_off(StStudio *st, int inst, float pitch)
+{
+    if (!st->live || inst < 0 || inst >= st->s.ninst) return -1;
+    int kind = st->s.inst[inst].kind, found = 0;
+    for (int v = 0; v < MAX_VOICES; v++) {
+        Voice *vc = &st->voices[v];
+        if (!vc->active || vc->released || !vc->live || vc->inst != inst || vc->key != pitch) continue;
+        vc->released = 1;
+        if (kind == KIND_SYNTH) st_synth_release(&vc->syn);
+        else st_sampler_release(&vc->smp);
+        found++;
+    }
+    return found;
+}
+
+void st_studio_all_off(StStudio *st)
+{
+    for (int v = 0; v < MAX_VOICES; v++) {
+        Voice *vc = &st->voices[v];
+        if (!vc->active || vc->released || !vc->live) continue;
+        vc->released = 1;
+        if (st->s.inst[vc->inst].kind == KIND_SYNTH) st_synth_release(&vc->syn);
+        else st_sampler_release(&vc->smp);
+    }
+}
+
+int st_studio_set(StStudio *st, int target, int index, int param, float value)
+{
+    if (!st->live || index < 0 || index >= st_studio_count(st, target)) return -1;
+    if (param < 0 || param >= P_COUNT || (param != P_GAIN && target != T_INST)) return -1;
+    if (!(value >= -1e6f && value <= 1e6f)) return -1;   /* and not NaN */
+    st->live_goal[target][index][param] = value;
+    return 0;
 }
 
 int st_studio_rate(const StStudio *st) { return st->s.rate; }
@@ -1008,65 +1190,15 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
         if (!e->on) {
             for (int v = 0; v < MAX_VOICES; v++) {
                 Voice *vc = &voices[v];
-                if (!vc->active || vc->released || vc->note != e->note || vc->pass != e->pass) continue;
+                if (!vc->active || vc->released || vc->live || vc->note != e->note || vc->pass != e->pass) continue;
                 vc->released = 1;
                 if (in->kind == KIND_SYNTH) st_synth_release(&vc->syn);
                 else st_sampler_release(&vc->smp);
             }
             continue;
         }
-        /* A mono synth glides into a held note instead of starting one. */
-        if (in->kind == KIND_SYNTH && in->synth.mono) {
-            Voice *held = NULL;
-            for (int v = 0; v < MAX_VOICES; v++)
-                if (voices[v].active && voices[v].inst == n->inst && !voices[v].released) held = &voices[v];
-            if (held) {
-                st_synth_legato(&held->syn, n->pitch, n->vel / 127.0f);
-                held->note = e->note;
-                held->pass = e->pass;
-                continue;
-            }
-        }
-        /* Polyphony: past the instrument's limit its oldest voice
-         * (released ones first) is stolen. A stolen voice fades out over
-         * FADE frames in its own slot while the new note takes a free
-         * one, so stealing never clicks; only with no free slot left is
-         * a voice cut outright (the oldest of all). */
-        int count = 0, oldest = -1, oldest_rel = -1, slot = -1;
-        for (int v = 0; v < MAX_VOICES; v++) {
-            Voice *vc = &voices[v];
-            if (!vc->active) { if (slot < 0) slot = v; continue; }
-            if (vc->inst != n->inst || vc->fade_left > 0) continue;
-            count++;
-            if (oldest < 0 || vc->started < voices[oldest].started) oldest = v;
-            if (vc->released && (oldest_rel < 0 || vc->started < voices[oldest_rel].started)) oldest_rel = v;
-        }
-        if (count >= in->poly) {
-            int victim = oldest_rel >= 0 ? oldest_rel : oldest;
-            if (slot >= 0) {
-                voices[victim].released = 1;
-                voices[victim].fade_left = fade;
-            } else {
-                slot = victim;
-            }
-        }
-        if (slot < 0) {
-            for (int v = 0; v < MAX_VOICES; v++)
-                if (slot < 0 || voices[v].started < voices[slot].started) slot = v;
-        }
-        Voice *vc = &voices[slot];
-        memset(vc, 0, sizeof *vc);
-        vc->inst = n->inst;
-        vc->note = e->note;
-        vc->pass = e->pass;
-        vc->started = pos;
-        uint32_t seed = mix_seed(sp->seed, (uint32_t)e->note); /* the same in every pass */
-        if (in->kind == KIND_SYNTH) {
-            st_synth_start(&vc->syn, &in->synth, R, n->pitch, n->vel / 127.0f, seed);
-            vc->active = 1;
-        } else {
-            vc->active = st_sampler_start(&vc->smp, in->set, &in->samp, R, n->pitch, n->vel, n->rr, seed);
-        }
+        /* the same seed in every pass */
+        voice_on(st, n->inst, n->pitch, n->vel, n->rr, mix_seed(sp->seed, (uint32_t)e->note), e->note, e->pass, 0);
     }
 
     long next = ei < nev ? ev[ei].frame : total;
@@ -1089,6 +1221,19 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
         b1 = lo;
     }
 
+    if (st->live) {
+        /* The live offsets close 1 - 1/e of their distance every 8 ms. */
+        const float c = 1.0f - expf(-(float)n / (0.008f * R));
+        for (int t = 0; t < 4; t++)
+            for (int i = 0; i < MAX_INST; i++)
+                for (int q = 0; q < P_COUNT; q++) {
+                    float now = st->live_now[t][i][q], goal = st->live_goal[t][i][q];
+                    float nx = now + (goal - now) * c;
+                    if (fabsf(goal - nx) < 1e-4f) nx = goal;
+                    st->live_next[t][i][q] = nx;
+                }
+    }
+
     memset(rs->ibuf, 0, sizeof rs->ibuf);
     memset(rs->bbuf, 0, sizeof rs->bbuf);
     memset(rs->abuf_in, 0, sizeof rs->abuf_in);
@@ -1100,8 +1245,8 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
         Voice *vc = &voices[v];
         if (!vc->active) continue;
         StVoiceMod mod = {1.0f, 1.0f,
-                          lane(sp, T_INST, vc->inst, P_CUTOFF, b0, 0.0f),
-                          lane(sp, T_INST, vc->inst, P_PITCH, b0, 0.0f)};
+                          lane_live(st, T_INST, vc->inst, P_CUTOFF, b0, 1),
+                          lane_live(st, T_INST, vc->inst, P_PITCH, b0, 1)};
         if (vc->fade_left > 0) {
             int left = vc->fade_left - n;
             mod.gain0 = (float)vc->fade_left / (float)fade;
@@ -1120,8 +1265,8 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
     /* Instruments: gain (with its lane), pan, into the bus and sends. */
     for (int i = 0; i < sp->ninst; i++) {
         Inst *in = &sp->inst[i];
-        float g0 = st_db_to_gain(in->gain_db + lane(sp, T_INST, i, P_GAIN, b0, 0.0f));
-        float g1 = st_db_to_gain(in->gain_db + lane(sp, T_INST, i, P_GAIN, b1, 0.0f));
+        float g0 = st_db_to_gain(in->gain_db + lane_live(st, T_INST, i, P_GAIN, b0, 0));
+        float g1 = st_db_to_gain(in->gain_db + lane_live(st, T_INST, i, P_GAIN, b1, 1));
         float pl, pr;
         pan_gains(in->pan, &pl, &pr);
         for (int k = 0; k < n; k++) {
@@ -1145,8 +1290,8 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
             st_comp_process(&bs->comp, bbuf[b][0], bbuf[b][1],
                             bs->key >= 0 ? ibuf[bs->key][0] : NULL,
                             bs->key >= 0 ? ibuf[bs->key][1] : NULL, n);
-        float g0 = st_db_to_gain(bs->gain_db + lane(sp, T_BUS, b, P_GAIN, b0, 0.0f));
-        float g1 = st_db_to_gain(bs->gain_db + lane(sp, T_BUS, b, P_GAIN, b1, 0.0f));
+        float g0 = st_db_to_gain(bs->gain_db + lane_live(st, T_BUS, b, P_GAIN, b0, 0));
+        float g1 = st_db_to_gain(bs->gain_db + lane_live(st, T_BUS, b, P_GAIN, b1, 1));
         for (int k = 0; k < n; k++) {
             float g = g0 + (g1 - g0) * (float)k / (float)n;
             float l = bbuf[b][0][k] * g, r = bbuf[b][1][k] * g;
@@ -1163,8 +1308,8 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
         Aux *x = &sp->aux[a];
         if (x->kind == 0) st_reverb_process(&x->rv, abuf_in[a][0], abuf_in[a][1], abuf_out[a][0], abuf_out[a][1], n);
         else st_delay_process(&x->dl, abuf_in[a][0], abuf_in[a][1], abuf_out[a][0], abuf_out[a][1], n);
-        float g0 = st_db_to_gain(x->gain_db + lane(sp, T_AUX, a, P_GAIN, b0, 0.0f));
-        float g1 = st_db_to_gain(x->gain_db + lane(sp, T_AUX, a, P_GAIN, b1, 0.0f));
+        float g0 = st_db_to_gain(x->gain_db + lane_live(st, T_AUX, a, P_GAIN, b0, 0));
+        float g1 = st_db_to_gain(x->gain_db + lane_live(st, T_AUX, a, P_GAIN, b1, 1));
         for (int k = 0; k < n; k++) {
             float g = g0 + (g1 - g0) * (float)k / (float)n;
             mbuf[0][k] += abuf_out[a][0][k] * g;
@@ -1173,8 +1318,8 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
     }
     /* Master. */
     {
-        float g0 = st_db_to_gain(sp->master_gain_db + lane(sp, T_MASTER, 0, P_GAIN, b0, 0.0f));
-        float g1 = st_db_to_gain(sp->master_gain_db + lane(sp, T_MASTER, 0, P_GAIN, b1, 0.0f));
+        float g0 = st_db_to_gain(sp->master_gain_db + lane_live(st, T_MASTER, 0, P_GAIN, b0, 0));
+        float g1 = st_db_to_gain(sp->master_gain_db + lane_live(st, T_MASTER, 0, P_GAIN, b1, 1));
         for (int k = 0; k < n; k++) {
             float g = g0 + (g1 - g0) * (float)k / (float)n;
             mbuf[0][k] *= g;
@@ -1183,6 +1328,7 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
         if (sp->master_has_comp) st_comp_process(&sp->master_comp, mbuf[0], mbuf[1], NULL, NULL, n);
         if (have_lim) st_limiter_process(&st->lim, mbuf[0], mbuf[1], n);
     }
+    if (st->live) memcpy(st->live_now, st->live_next, sizeof st->live_now);
     st->ei = ei;
     st->pos = pos + n;
     return n;

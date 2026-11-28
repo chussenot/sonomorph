@@ -1,0 +1,11 @@
+# Studio probe: a rig to be played, not a piece. No length and no notes:
+# only instruments, for Studio::open_live (tests/studio_live.rs). Dry and
+# with no limiter, so what is played is what comes out, at once.
+score 1
+tempo 0 120
+seed 7
+bus keys
+inst sine synth bus=keys wave=sine attack=0.005 decay=0 sustain=1 release=0.02
+inst saw synth bus=keys wave=saw filter=lp cutoff=300 res=0.1 keytrack=0 attack=0.005 decay=0 sustain=1 release=0.02
+inst mono synth wave=sine mono=1 glide=0.005 attack=0.005 decay=0 sustain=1 release=0.02
+inst violin sfz=@library/samples/violins_sus.sfz attack=0.05 release=0.2
