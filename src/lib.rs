@@ -27,8 +27,8 @@
 //! | `output` | [`chip8::Output`], the mixer on an audio device | ALSA headers on Linux |
 //!
 //! The mixer ([`chip8::Mixer`]) and the codec ([`chip8::mulaw`]) are pure
-//! Rust and always available. See the README for a build script that
-//! renders a game's cues and the code that plays them.
+//! Rust and always available. See `docs/getting-started.md` for a build
+//! script that renders a game's cues and the code that plays them.
 
 #![warn(missing_docs)]
 

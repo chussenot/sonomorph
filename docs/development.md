@@ -1,0 +1,96 @@
+---
+title: Development
+description: Run the checks, find the right test, change an engine safely, and build these pages.
+---
+
+# Development
+
+## Checks
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --all-targets -- -D warnings        # no features: pure Rust only
+cargo test --all-features
+```
+
+You need a C compiler, and on Linux the ALSA headers (`libasound2-dev`).
+The minimum supported Rust version is 1.97.
+
+CI (`.github/workflows/ci.yml`) runs these on Linux, plus:
+
+- clippy with each feature on its own, because a consumer enables one half
+  without the other;
+- the tests again on the minimum Rust version;
+- `cargo doc` with warnings as errors.
+
+## Which test checks what
+
+| Test | Checks |
+|---|---|
+| `tests/probes.rs` | One small ABC score per chip8 feature (`tests/probes/`), each measured on what it renders |
+| `tests/render.rs` | The chip8 render contract: the length and checksum of every probe, as BRYX rendered it |
+| `tests/engine.rs` | The chip8 engine's own C tests (`engine/chip8/tests/`) |
+| `tests/song.rs`, `tests/jam.rs`, `tests/midi.rs` | What an editor reads and plays; reentrancy |
+| `tests/studio_probes.rs`, `tests/studio_render.rs` | The studio's probes and its golden fingerprints |
+| `tests/studio_blocks.rs` | `Studio` blocks against `render_score`, bit for bit |
+| `tests/studio_live.rs` | The studio played live; no allocation while playing |
+| `tests/no_alloc.rs` | Neither mixer allocates on the callback's path |
+| `tests/docs.rs` | Every `abc` and `score` block in `docs/*.md` renders, and is not silence |
+| Unit tests in `src/` | The mixers, the codecs, the effect fold |
+
+`SONOMORPH_C_SANITIZE=1` runs the chip8 C tests under ASan and UBSan, as
+CI does.
+
+The studio's C modules have their own checks, run from `engine/advanced/`:
+
+```sh
+cc -std=c99 -O2 -Wall -Wextra -Werror -o t tests/test_synth.c studio_synth.c studio_common.c -lm && ./t
+cc -std=c99 -O2 -Wall -Wextra -Werror -o t tests/test_fx.c studio_fx.c studio_common.c -lm && ./t
+cc -std=c99 -O2 -Wall -Wextra -Werror -o t tests/test_sampler.c studio_sampler.c studio_common.c -lm && ./t
+```
+
+## Changing an engine
+
+Every game that uses an engine has scores that must keep sounding the
+same. Three rules follow:
+
+1. **Mark the change** `SONOMORPH` in the C source. Older changes stay
+   marked `BRYX`.
+2. **Keep it opt-in.** A change to how an existing score renders goes
+   behind a new directive or key.
+3. **Never update a checksum or a fingerprint to make a test pass.** If
+   `tests/render.rs` or `tests/studio_render.rs` fails, an existing score
+   renders differently. That needs a reason and a CHANGELOG entry.
+
+Then add a probe for the new feature. Each engine's `PROVENANCE.md`
+("Changing it") has the details:
+[chip8](https://github.com/chussenot/sonomorph/blob/main/engine/chip8/PROVENANCE.md),
+[advanced](https://github.com/chussenot/sonomorph/blob/main/engine/advanced/PROVENANCE.md).
+
+Do not edit the vendored headers in `engine/vendor/` or the samples in
+`library/samples/`. Copy a newer upstream file, or rerun `curate.py`.
+
+## These pages
+
+The documentation is a [MkDocs](https://www.mkdocs.org) site with the
+Material theme. `mkdocs.yml` holds the navigation.
+
+```sh
+uvx --with mkdocs-material mkdocs serve    # preview on http://127.0.0.1:8000
+uvx --with mkdocs-material mkdocs build --strict
+```
+
+Rules for a page:
+
+- **Keep pages flat in `docs/`.** `tests/docs.rs` reads `docs/*.md` only.
+- **Start with front matter**: a `title` and a one-line `description`.
+- **Fence a score as `abc` or `score`** only if it is a whole score that
+  renders. The test renders each one. Use `text` for a fragment.
+- **Draw with Mermaid** (a `mermaid` fence). Keep a diagram to one idea.
+- **Link to files outside `docs/`** with their GitHub URL.
+
+## Commits
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org),
+with the subsystem as scope: `feat(advanced): ...`, `fix(chip8): ...`.

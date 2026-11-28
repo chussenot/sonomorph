@@ -1,0 +1,50 @@
+site_name: Sonomorph
+site_description: Game audio for Rust, rendered at build time and mixed at run time
+repo_url: https://github.com/chussenot/sonomorph
+repo_name: chussenot/sonomorph
+edit_uri: edit/main/docs/
+
+# The pages stay flat in docs/: tests/docs.rs renders every `abc` and
+# `score` block it finds in docs/*.md, and does not look in subdirectories.
+nav:
+  - Overview: index.md
+  - Getting started: getting-started.md
+  - Guides:
+      - The chip8 engine: chip8.md
+      - The advanced engine: advanced.md
+      - The .score language: score-language.md
+  - Internals:
+      - Architecture: architecture.md
+      - Inside chip8: chip8-internals.md
+      - Inside the studio: studio-internals.md
+  - Development: development.md
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format

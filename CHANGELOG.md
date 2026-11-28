@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+### Changed
+
+- The documentation is a MkDocs site (`mkdocs.yml`, `docs/`): the README
+  keeps the why and the features, and its guides moved to
+  `docs/getting-started.md` and `docs/development.md`. New pages describe
+  the internals (`architecture.md`, `chip8-internals.md`,
+  `studio-internals.md`); the `.score` reference moved from
+  `docs/advanced.md` to `docs/score-language.md`.
+
 ### Added
 
 - More of a live studio can be moved: an instrument's pan; a synth's

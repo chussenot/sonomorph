@@ -19,7 +19,7 @@
 //!    crossfades on an equal-power curve. [`Output`] (`output` feature)
 //!    runs it on the default device.
 //!
-//! The `.score` language is described in `docs/advanced.md`.
+//! The `.score` language is described in `docs/score-language.md`.
 
 mod effect;
 #[cfg(feature = "render-advanced")]

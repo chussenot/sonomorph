@@ -1,9 +1,14 @@
+---
+title: The chip8 engine
+description: Write an ABC score for the chip8 engine, render it, store it and play it.
+---
+
 # The chip8 engine
 
 How to write a score for the chip8 engine, render it, store it and play
 it, and what each step guarantees. The engine's history and the full list
 of what BRYX's fork added to Electric Pulse's ABC dialect are in
-[`engine/chip8/PROVENANCE.md`](../engine/chip8/PROVENANCE.md).
+[`engine/chip8/PROVENANCE.md`](https://github.com/chussenot/sonomorph/blob/main/engine/chip8/PROVENANCE.md).
 
 ## The pipeline
 
@@ -95,7 +100,7 @@ engine has no tuplets: it quantizes to sixteenth-note steps.
 ## Playing
 
 A game names its sounds with an enum that implements `chip8::Sound` (see
-the README), and sends `chip8::Command`s:
+[Getting started](getting-started.md)), and sends `chip8::Command`s:
 
 | Command | Effect |
 |---|---|

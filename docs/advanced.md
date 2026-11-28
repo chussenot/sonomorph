@@ -1,14 +1,33 @@
+---
+title: The advanced engine
+description: Render .score files with the studio, store them as QOA, and play them, offline or live.
+---
+
 # The advanced engine
 
-> In development, on the `advanced` branch. What is here renders and plays
-> BRYX's orchestral score byte for byte (on one machine, against BRYX's own
-> renderer); its API may still change.
+> In development. What is here renders and plays BRYX's orchestral score
+> byte for byte (on one machine, against BRYX's own renderer); its API may
+> still change.
 
 The studio renders `.score` files: timed notes on named instruments (a
 sampled orchestra, an analog-style synth), through group buses, aux
 reverbs and delays, and a master with a limiter, in 32-bit float stereo at
 48 kHz. A game stores music and stingers as QOA and decodes them as they
 play; effects go the chip8 way, as mono mu-law pitched by playback rate.
+
+```mermaid
+flowchart LR
+    score[".score"] --> studio["Studio"]
+    studio -- "music, stingers" --> qoa["QOA"]
+    studio -- "effects" --> mulaw["fold to mono, mu-law"]
+    qoa --> mixer["advanced::Mixer"]
+    mulaw --> mixer
+    studio -. "live" .-> device["Audio device"]
+    mixer --> device
+```
+
+How to write a score is in [The .score language](score-language.md). How
+the studio works inside is in [Inside the studio](studio-internals.md).
 
 ## The pipeline
 
@@ -31,7 +50,7 @@ crate's version.
 `render_score` opens a score, renders every block and keeps the piece.
 `advanced::Studio` is the first two steps without the third:
 
-```rust,ignore
+```rust
 use sonomorph::advanced::Studio;
 
 let mut studio = Studio::open("theme.score", None)?; // the slow part
@@ -53,13 +72,13 @@ itself:
 | `length()` | The piece and its `tail`, or one pass of a loop | keeps them |
 | after that | A loop's seam: a tenth of a second | crossfades it into the start |
 
-## Playing it
+## Playing it live
 
 A score opened with `Studio::open_live` is a rig: its instruments, buses
 and effects, waiting to be played. It needs no `length` and never ends.
 If it holds notes, they play once from the start, as a backing.
 
-```rust,ignore
+```rust
 use sonomorph::advanced::{live, LiveEvent, Param, Studio, Target, TargetKind};
 
 let studio = Studio::open_live("rig.score", Some(device_rate))?;
@@ -112,7 +131,7 @@ With the `output` feature as well, `LiveOutput` does the audio side: it
 opens the default device, opens the rig at the device's rate, and runs the
 player in the device's callback.
 
-```rust,ignore
+```rust
 use sonomorph::advanced::{LiveEvent, LiveOutput, Target, TargetKind};
 
 let rig = LiveOutput::open("rig.score", 1024)?;      // sounding from here on
@@ -147,177 +166,7 @@ debug build of the studio is several times slower.
 To play without threads, call `Studio::note_on`, `note_off` and `set`
 between calls to `next_block`.
 
-## The library
-
-`advanced::LIBRARY` is the instrument library in this crate's source
-(`library/`): the mixing desk, the orchestra and the synth palette. A
-score reaches it with the `@library/` prefix; any other relative path is
-relative to the file that names it.
-
-| File | Defines |
-|---|---|
-| `@library/instruments/desk.inc` | Aux returns `room`, `stage`, `hall`, `long` (reverbs) and `echo` (a delay); buses `orchestra`, `electronic`, `percussion`. Include it first. |
-| `@library/instruments/orchestra.inc` | `strings_high`, `strings_mid`, `strings_low`, `strings_bass`, with `_spic`, `_trem` and `_pizz` articulations; `brass_horns`, `brass_trumpets`, `brass_trombones`, `brass_low`, with `_stac`; `timpani`, `timpani_roll`, `percussion`. |
-| `@library/instruments/electronic.inc` | `synth_bass`, `synth_sequence`, `synth_pad`, `synth_lead`, `synth_glass`, `electronic_drone`, `electronic_air`, `electronic_pulse`, `electronic_metal`. |
-| `@library/instruments/drumkit.inc` | A drum machine on the synth, on its own `drums` bus: `kit_kick`, `kit_kick_top`, `kit_snare`, `kit_snare_wires`, `kit_clap`, `kit_hat`, `kit_hat_open`, `kit_shaker`, `kit_tom`. |
-| `@library/instruments/band.inc` | A rhythm section's bass and keyboards on the synth, on `bass` and `keys` buses: `band_bass`, `band_piano`, `band_piano_tine`, `band_clav`, `band_stab`. |
-| `@library/samples/*.sfz` | The sample maps, for an instrument of a game's own: `inst cello sfz=@library/samples/celli_sus.sfz`. |
-
-## Writing a score
-
-```score
-score 1
-title A short cue
-tempo 0 96
-length 8
-tail 2
-seed 1
-include @library/instruments/desk.inc
-include @library/instruments/orchestra.inc
-include @library/instruments/electronic.inc
-
-# A string chord under a horn call, a synth pulse at the bottom.
-note 0 8 strings_low C3 70
-note 0 8 strings_mid G3 64
-note 0 8 strings_high E4 60
-note 1 1.5 brass_horns G4 90
-note 2.5 0.5 brass_horns C5 96
-note 3 4 brass_horns E5 100
-note 0 0.5 synth_bass C2 100
-note 2 0.5 synth_bass C2 90
-note 4 0.5 synth_bass G1 100
-note 6 0.5 synth_bass C2 90
-ramp master.gain 6 8 0 -12 smooth
-```
-
-`tests/docs.rs` renders every `score` block on this page, so the examples
-here are scores the studio accepts.
-
-A bar of groove on the drum machine and the band (the kit's file says how
-its voices are meant to be played):
-
-```score
-score 1
-tempo 0 114
-length 4
-tail 1
-include @library/instruments/desk.inc
-include @library/instruments/drumkit.inc
-include @library/instruments/band.inc
-note 0 0.4 kit_kick A1 120
-note 1 0.4 kit_kick A1 120
-note 2 0.4 kit_kick A1 120
-note 3 0.4 kit_kick A1 120
-note 1 0.3 kit_snare G3 108
-note 1 0.3 kit_snare_wires 60 108
-note 3 0.3 kit_snare G3 108
-note 3 0.3 kit_snare_wires 60 108
-note 0.5 0.2 kit_hat_open 60 80
-note 1.5 0.2 kit_hat_open 60 80
-note 2.5 0.2 kit_hat_open 60 80
-note 3.5 0.2 kit_hat_open 60 80
-note 0 0.45 band_bass F1 116
-note 0.75 0.2 band_bass F2 96
-note 1 0.45 band_bass F1 106
-note 1.5 0.45 band_bass F2 100
-note 2 0.45 band_bass F1 112
-note 2.75 0.2 band_bass F2 96
-note 3 0.45 band_bass C2 100
-note 3.5 0.45 band_bass E2 100
-note 0 0.2 band_clav A4 100
-note 0 0.2 band_clav C5 100
-note 0.75 0.2 band_clav A4 96
-note 0.75 0.2 band_clav C5 96
-note 1.5 0.2 band_clav A4 100
-note 1.5 0.2 band_clav C5 100
-note 0 1.2 band_piano F3 90
-note 0 1.2 band_piano A3 90
-note 0 1.2 band_piano E4 90
-note 0 1.2 band_piano_tine E5 84
-```
-
-### Lines
-
-Times are in beats; the tempo map turns them into seconds. `#` at the
-start of a line or after a space starts a comment (inside a word it is a
-sharp: `F#3`).
-
-| Line | Sets |
-|---|---|
-| `score 1` | The format version. |
-| `title <words>` | A name. |
-| `rate <Hz>` | The render rate (default 48,000; `render_score`'s `rate` overrides it). |
-| `tempo <beat> <bpm>` | A new tempo from `<beat>` on. |
-| `length <beats>` | The piece, or the loop. Required. |
-| `loop on` | Render warm-up passes and keep the last: the seam carries the end's tails (reverb, delay, releases) into the start. |
-| `tail <seconds>` | Extra render after the end (not a loop). |
-| `seed <n>` | The seed for every voice's randomness. |
-| `include <path> [at=<beat>] [transpose=<semitones>]` | Another file: an instrument library, or a pattern placed in time (see Patterns). |
-| `aux <name> reverb preset=room\|stage\|hall\|long [rt60= predelay= size= damping= lowcut= width= mod=] [gain=<dB>]` | A reverb return. |
-| `aux <name> delay time=<beats> [time_r=<beats>] feedback= [pingpong=1] [lowcut=<Hz>] [highcut=<Hz>] [gain=<dB>]` | A delay return. |
-| `bus <name> [gain=<dB>] [hpf=<Hz>] [lowshelf=<Hz>:<dB>] [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>] [comp=<threshold dB>:<ratio>:<attack s>:<release s>[:<makeup dB>]] [key=<instrument>] [send=<aux>:<dB>]...` | A group bus: EQ, a compressor (keyed by an instrument's notes for sidechain ducking), sends. |
-| `master [gain=<dB>] [comp=...] [limit=<ceiling dB>]` | The master: gain, compressor, limiter. |
-| `inst <name> sfz=<path> \| synth [bus=<name>] [gain=<dB>] [pan=-1..1] [send=<aux>:<dB>]... [poly=<voices>]`, then patch keys | An instrument (see below). |
-| `note <beat> <beats> <inst> <pitch> <velocity 1..127> [legato]` | A note. Pitch is a MIDI number (may be fractional) or a name (`E4`, `F#3`, `Bb2`). |
-| `ramp <target>.<param> <beat0> <beat1> <from> <to> [lin\|smooth]` | Automation. Target: an instrument, a bus, an aux or `master`. Params: `gain` (dB, all), `cutoff` (octaves, instruments), `pitch` (cents, instruments). A lane holds its last value after a ramp. |
-
-**Sampler patch keys:** `attack=`, `decay=`, `sustain=`, `release=`,
-`velcurve=`, `offset=`, `tune=`, `stack=`, `stack_detune=`,
-`stack_delay=`, `spread=`.
-
-**Synth patch keys:** `wave=saw|square|pulse|triangle|sine|noise`, `pw=`,
-`stack=`, `detune=`, `spread=`, `sub=`, `noise=`, the amplitude envelope
-(`attack=`, `decay=`, `sustain=`, `release=`), the filter
-(`filter=none|lp|hp|bp|ladder`, `cutoff=`, `res=`, `keytrack=`,
-`fenv=<octaves>`, `fattack=`, `fdecay=`, `fsustain=`, `frelease=`,
-`velcutoff=`), `drive=`, `pitchenv=<semitones>`, `pitchtime=`, `glide=`,
-`mono=1`, and two LFOs (`lfo1=<shape>:<rate Hz>:<delay s>`, `lfo1_pitch=`,
-`lfo1_cutoff=`, `lfo1_amp=`, `lfo1_pan=`, `lfo1_pw=`, and `lfo2_*`).
-
-### Patterns
-
-A score is a list of notes: it has no repeats. A part that comes back is
-written once, in a file of its own, from beat 0, and placed with
-`include`:
-
-```text
-# bass_bar.inc: one bar on F
-note 0 0.45 band_bass F1 116
-note 1 0.45 band_bass F2 100
-note 2 0.45 band_bass F1 112
-note 3 0.45 band_bass C2 100
-```
-
-```text
-include bass_bar.inc                      # F
-include bass_bar.inc at=4 transpose=-3    # D
-include bass_bar.inc at=8 transpose=5     # Bb
-include bass_bar.inc at=12 transpose=7    # C
-```
-
-`at=` is added to every beat the file writes (its notes, ramps and
-tempo changes), and `transpose=` to every pitch. Both add up through
-nested includes, so a four-bar phrase built from bar patterns can itself
-be placed and transposed. A file is transposed whole: keep drums, whose
-notes are not pitches, in a pattern apart from the parts that follow the
-harmony. Includes nest four deep.
-
-A score longer than a few patterns is better written by a program that
-prints it: the format is plain enough that this takes no library.
-
-### Limits
-
-48 instruments, 8 buses, 6 aux returns, 64 tempo changes, 256 voices at
-once (24 for one instrument unless its `poly=` says otherwise). The whole
-library included at once is 55 instruments: include the palettes a score
-plays. The desk uses 3 buses and 5 aux returns; `drumkit.inc` adds one
-bus and `band.inc` two.
-
-The signal path: voices, then the instrument (gain, pan, sends), then its
-group bus (EQ, compressor, gain, sends), then the master. The aux returns
-take the sends and feed the master.
-
-## Playing
+## Playing in a game
 
 A game's sounds implement `advanced::Sound`, returning a `Clip`:
 `Clip::Qoa(bytes)` for music and stingers, `Clip::MuLaw(bytes)` for
