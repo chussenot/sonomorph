@@ -51,6 +51,3 @@ The advanced engine is in development: its API may still change.
 | Understand how the crate is built | [Architecture](architecture.md) |
 | Change an engine or a mixer | [Inside chip8](chip8-internals.md), [Inside the studio](studio-internals.md) |
 | Run the tests or build these pages | [Development](development.md) |
-
-Sonomorph was extracted from [BRYX](https://github.com/chussenot/bryx), a
-brick-breaker, whose score and effects it renders.

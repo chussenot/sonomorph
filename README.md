@@ -4,10 +4,15 @@ Game audio for Rust. Scores are **rendered at build time**, embedded in
 the binary, and **mixed at run time** by a callback that never allocates
 or blocks.
 
-```text
- build.rs                          the game
- score ──► engine ──► samples ───► mixer ──► audio device
-           (C, once per build)     (Rust, no allocation)
+```mermaid
+flowchart LR
+    subgraph build["Build time (build.rs)"]
+        score["Score"] --> engine["Engine (C)"] --> samples["Samples"]
+    end
+    subgraph run["Run time (the game)"]
+        mixer["Mixer (Rust)"] --> device["Audio device"]
+    end
+    samples -- "include_bytes!" --> mixer
 ```
 
 ## Why
@@ -27,9 +32,6 @@ Sonomorph splits the work where a game needs it split:
   block. A test counts allocator calls.
 - **Small.** One byte a sample for effects (mu-law), about 3.2 bits a
   sample for music (QOA).
-
-It was extracted from [BRYX](https://github.com/chussenot/bryx), a
-brick-breaker, whose score and effects it renders.
 
 ## Features
 
