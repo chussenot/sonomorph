@@ -1,12 +1,13 @@
 ---
 title: Getting started
-description: Add Sonomorph to a game, render scores in build.rs, and play them.
+description: Add Sonomorph to a program, render scores in build.rs, and play them.
 ---
 
 # Getting started
 
-A game uses Sonomorph twice: once in its build script, to render, and once
-in its code, to play.
+A program that embeds its sound uses Sonomorph twice: once in its build
+script, to render, and once in its code, to play. To play the engine live
+instead, see [the advanced engine](advanced.md).
 
 ## 1. Choose the features
 

@@ -1,5 +1,5 @@
 site_name: Sonomorph
-site_description: Game audio for Rust, rendered at build time and mixed at run time
+site_description: A synthesis engine that renders scores to audio and can be played live
 repo_url: https://github.com/chussenot/sonomorph
 repo_name: chussenot/sonomorph
 edit_uri: edit/main/docs/
