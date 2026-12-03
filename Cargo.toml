@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.97"
 license = "MIT"
-description = "Game audio: synthesis engines that render scores at build time (chiptune ABC, an orchestral studio), and the mixers that play them"
+description = "A synthesis engine (chiptune ABC, a sampled orchestra and analog-style synths) that renders scores to audio and can be played live"
 repository = "https://github.com/chussenot/sonomorph"
 readme = "README.md"
-keywords = ["audio", "chiptune", "synthesizer", "gamedev", "abc"]
+keywords = ["audio", "chiptune", "synthesizer", "live", "abc"]
 categories = ["multimedia::audio", "game-development"]
 
 [features]
