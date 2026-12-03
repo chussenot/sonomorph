@@ -17,7 +17,7 @@ impl<S: Sound> Mix for Mixer<S> {
 }
 
 /// A [`Mixer`] playing on the default output device until dropped. Its
-/// callback never waits on the game: commands reach it over a channel.
+/// callback never waits on the program: commands reach it over a channel.
 pub struct Output<S: Sound> {
     device: Device<Command<S>>,
 }
@@ -45,7 +45,7 @@ impl<S: Sound> Output<S> {
 
     /// Hands a command to the mixer; it applies at the start of the next
     /// buffer. Never blocks. If the stream has died the command is dropped
-    /// and the game goes on silent.
+    /// and the program goes on silent.
     pub fn send(&self, command: Command<S>) {
         self.device.send(command);
     }

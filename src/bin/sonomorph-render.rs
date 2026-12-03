@@ -1,4 +1,4 @@
-//! `sonomorph-render`: renders a score, to audition it without a game
+//! `sonomorph-render`: renders a score, to audition it without writing a program
 //! around it, or to measure it from a script.
 //!
 //! ```text
@@ -9,7 +9,7 @@
 //! An `.abc` score renders with chip8 (the `render` feature) to mono; a
 //! `.score` with the studio (`render-advanced`) to stereo, at the score's
 //! own rate unless one is given. `.wav` writes a 16-bit WAV; `.qoa` the
-//! QOA a game embeds; `.f32` the raw float frames; any other extension the
+//! QOA a program embeds; `.f32` the raw float frames; any other extension the
 //! raw signed 16-bit little-endian samples, with nothing around them (the
 //! interface of BRYX's old `audio/render.c`, which its scripts call).
 //!

@@ -101,5 +101,5 @@ cargo test --all-features
 ```
 
 `tests/studio_render.rs` must still pass unchanged: if a fingerprint
-moves, every game's score sounds different, which needs a reason and a
+moves, every program's score sounds different, which needs a reason and a
 CHANGELOG entry, never a silently updated table. CI runs all of the above.

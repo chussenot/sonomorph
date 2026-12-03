@@ -179,5 +179,5 @@ relative to the file that names it.
 | `@library/instruments/electronic.inc` | `synth_bass`, `synth_sequence`, `synth_pad`, `synth_lead`, `synth_glass`, `electronic_drone`, `electronic_air`, `electronic_pulse`, `electronic_metal`. |
 | `@library/instruments/drumkit.inc` | A drum machine on the synth, on its own `drums` bus: `kit_kick`, `kit_kick_top`, `kit_snare`, `kit_snare_wires`, `kit_clap`, `kit_hat`, `kit_hat_open`, `kit_shaker`, `kit_tom`. |
 | `@library/instruments/band.inc` | A rhythm section's bass and keyboards on the synth, on `bass` and `keys` buses: `band_bass`, `band_piano`, `band_piano_tine`, `band_clav`, `band_stab`. |
-| `@library/samples/*.sfz` | The sample maps, for an instrument of a game's own: `inst cello sfz=@library/samples/celli_sus.sfz`. |
+| `@library/samples/*.sfz` | The sample maps, for an instrument of your own: `inst cello sfz=@library/samples/celli_sus.sfz`. |
 

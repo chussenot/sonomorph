@@ -1,6 +1,6 @@
 //! Renders an ABC score, stores it as mu-law, and plays it through the
 //! mixer on the default audio device: the whole pipeline in one process.
-//! A game splits it in two, rendering in its build script.
+//! A program that embeds its sound splits it in two, rendering in its build script.
 //!
 //! ```text
 //! cargo run --example play --features render,output -- tests/probes/chord.abc
@@ -34,7 +34,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // A game embeds these bytes with include_bytes!; here they live for the
+    // A program embeds these bytes with include_bytes!; here they live for the
     // rest of the process.
     let bytes: Vec<u8> = samples.iter().copied().map(mulaw::encode).collect();
     let clip = Clip(Box::leak(bytes.into_boxed_slice()));

@@ -32,7 +32,7 @@ sonomorph = { git = "https://github.com/chussenot/sonomorph", features = ["rende
 ```
 
 With Cargo's feature resolver (edition 2021 and later), the build
-dependency's `render` never reaches the game binary.
+dependency's `render` never reaches the program's binary.
 
 Depend on the crate by git. With its orchestral samples it is too large
 for crates.io.
@@ -98,10 +98,10 @@ let render = sonomorph::advanced::render_score("audio/theme.score", None).unwrap
 std::fs::write(out.join("theme.qoa"), render.to_qoa()).unwrap();
 ```
 
-In the game, implement `advanced::Sound` and return
+In the program, implement `advanced::Sound` and return
 `Clip::Qoa(include_bytes!(...))`. See [The advanced engine](advanced.md).
 
-## Hear a score without a game
+## Hear a score without writing a program
 
 `sonomorph-render` renders a score to a file:
 

@@ -39,7 +39,7 @@ pub enum Clip {
 /// impl Sound for Cue {
 ///     fn clip(self) -> Clip {
 ///         match self {
-///             // In a game: include_bytes! of what a build script rendered.
+///             // In a program: include_bytes! of what a build script rendered.
 ///             Cue::Hit => Clip::MuLaw(&[0xFF, 0x80, 0x00, 0xFF]),
 ///             Cue::Theme => Clip::Qoa(&[]),
 ///         }

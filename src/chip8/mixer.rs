@@ -15,8 +15,8 @@ use super::mulaw;
 
 /// A sound the mixer can play: a handle to embedded samples.
 ///
-/// A game implements this on its own sound enum, so commands name sounds
-/// the way the game does and the mixer never looks anything up by name.
+/// A program implements this on its own sound enum, so commands name sounds
+/// the way the program does and the mixer never looks anything up by name.
 ///
 /// ```
 /// use sonomorph::chip8::Sound;
@@ -30,7 +30,7 @@ use super::mulaw;
 /// impl Sound for Cue {
 ///     fn pcm(self) -> &'static [u8] {
 ///         match self {
-///             // In a game: include_bytes! of what a build script rendered.
+///             // In a program: include_bytes! of what a build script rendered.
 ///             Cue::Jump => &[0xFF, 0x80, 0x00, 0x80, 0xFF],
 ///             Cue::Fanfare => &[0xFF; 4],
 ///         }
@@ -54,7 +54,7 @@ pub trait Sound: Copy + PartialEq + Send + 'static {
     }
 }
 
-/// What a game asks the mixer to do.
+/// What a program asks the mixer to do.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Command<S> {
     /// A one-shot sound.
@@ -74,7 +74,7 @@ pub enum Command<S> {
     /// Switch the music to this loop, or to silence, crossfading. Asking
     /// for the track already playing changes nothing.
     Music(Option<S>),
-    /// The music's level from the game's state: 1 in play, lower in a pause.
+    /// The music's level from the program's state: 1 in play, lower in a pause.
     MusicLevel(f32),
     /// The player's sound setting: effects on or off, music on or off.
     Enable {

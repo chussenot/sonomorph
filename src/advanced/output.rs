@@ -18,7 +18,7 @@ impl<S: Sound> Mix for Mixer<S> {
 }
 
 /// An advanced [`Mixer`] playing on the default output device until
-/// dropped. Its callback never waits on the game: commands reach it over a
+/// dropped. Its callback never waits on the program: commands reach it over a
 /// channel.
 pub struct Output<S: Sound> {
     device: Device<Command<S>>,

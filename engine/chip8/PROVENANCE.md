@@ -1,7 +1,7 @@
 # The chip8 engine: where it comes from
 
 Sonomorph's `chip8` engine is the Electric Pulse audio engine, as forked
-and extended in BRYX, moved here so that more than one game can use it.
+and extended in BRYX, moved here so that more than one program can use it.
 
 **History.** These files were copied from
 [chussenot/electric-pulse](https://github.com/chussenot/electric-pulse),
@@ -186,7 +186,7 @@ Edit here, and mark the change `SONOMORPH` (changes from before the move
 stay marked `BRYX`). Keep any change to how an existing score renders
 behind an opt-in directive:
 
-- every game that uses this engine has a score that must keep sounding the
+- every program that uses this engine has a score that must keep sounding the
   same;
 - the fork can still go upstream to Electric Pulse.
 
