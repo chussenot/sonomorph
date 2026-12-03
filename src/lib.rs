@@ -1,10 +1,11 @@
-//! Sonomorph: game audio, split where a game needs it split.
+//! Sonomorph: a synthesis engine. It renders scores to audio, and it can be
+//! played live, note by note and knob by knob.
 //!
-//! A game's music and effects are written as scores, rendered to samples
+//! A program can also embed its sound: its scores are rendered to samples
 //! **at build time**, embedded in the binary, and mixed **at run time** by
 //! a callback that never allocates or blocks. Rendering and playback are
 //! separate features, so a build script that renders needs no audio device
-//! and a game that plays needs no C compiler.
+//! and a program that plays needs no C compiler.
 //!
 //! # Engines
 //!
@@ -14,8 +15,9 @@
 //!   mu-law, one byte a sample.
 //!
 //! - [`advanced`] (in development): a studio that renders `.score` files
-//!   with a sampled orchestra and an analog-style synth, through buses,
-//!   reverbs and a limiter, in float stereo. Its music is stored as QOA and
+//!   with a sampled orchestra and analog-style synths, through buses,
+//!   reverbs, delays and a limiter, in float stereo. It renders offline,
+//!   or plays live on the audio device. Its music is stored as QOA and
 //!   decoded as it plays.
 //!
 //! # Features
@@ -28,7 +30,7 @@
 //!
 //! The mixer ([`chip8::Mixer`]) and the codec ([`chip8::mulaw`]) are pure
 //! Rust and always available. See `docs/getting-started.md` for a build
-//! script that renders a game's cues and the code that plays them.
+//! script that renders a program's cues and the code that plays them.
 
 #![warn(missing_docs)]
 

@@ -38,8 +38,8 @@ flowchart TB
 |---|---|---|---|
 | Engines | C99 | In a build script, or in a tool | `render`, `render-advanced` |
 | Wrappers | Rust over FFI | Same | Same |
-| Mixers and codecs | Rust, no dependency | In the game's audio callback | Always |
-| Device | Rust over `cpal` | In the game | `output` |
+| Mixers and codecs | Rust, no dependency | In the program's audio callback | Always |
+| Device | Rust over `cpal` | In the program | `output` |
 
 ## Repository map
 
@@ -83,7 +83,7 @@ anyway.
 sequenceDiagram
     participant B as build.rs
     participant E as Engine (C)
-    participant G as Game thread
+    participant G as Program thread
     participant C as Audio callback
 
     B->>E: render_file / render_score
@@ -117,7 +117,7 @@ Opening goes in this order:
 
 1. Find the default device and its default configuration.
 2. Build the mixer **for the device's sample rate**. The mixers resample
-   as they play, so a game never resamples.
+   as they play, so a program never resamples.
 3. Build the stream for the device's sample format (`f32`, `i16`, `u16` or
    `i32`). The mixer always writes `f32`; the callback converts.
 4. Start playback. Dropping the handle stops the sound.
@@ -126,7 +126,7 @@ The callback does three things: drain the command channel with
 `try_recv`, render into a scratch buffer, convert into the device's
 buffer. The scratch buffer grows once, to the device's buffer size.
 
-A missing device is an ordinary error (`OutputError::NoDevice`). A game is
+A missing device is an ordinary error (`OutputError::NoDevice`). A program is
 expected to carry on silent.
 
 ## Threads
@@ -134,10 +134,10 @@ expected to carry on silent.
 | Thread | Owns | May block |
 |---|---|---|
 | Build script (any number) | Each render's own heap state | Yes |
-| Game | The `Output` handle, a `Sender` of commands | Yes; `send` itself does not |
+| Program | The `Output` handle, a `Sender` of commands | Yes; `send` itself does not |
 | Audio callback | The mixer, or the `LivePlayer` and its `Studio` | Never |
 
-The game never shares memory with the callback. Commands move over a
+The program never shares memory with the callback. Commands move over a
 channel, so there is no lock for the callback to wait on.
 
 ## What is guaranteed, and what checks it

@@ -52,7 +52,7 @@ cc -std=c99 -O2 -Wall -Wextra -Werror -o t tests/test_sampler.c studio_sampler.c
 
 ## Changing an engine
 
-Every game that uses an engine has scores that must keep sounding the
+Every program that uses an engine has scores that must keep sounding the
 same. Three rules follow:
 
 1. **Mark the change** `SONOMORPH` in the C source. Older changes stay

@@ -99,7 +99,7 @@ engine has no tuplets: it quantizes to sixteenth-note steps.
 
 ## Playing
 
-A game names its sounds with an enum that implements `chip8::Sound` (see
+A program names its sounds with an enum that implements `chip8::Sound` (see
 [Getting started](getting-started.md)), and sends `chip8::Command`s:
 
 | Command | Effect |
@@ -114,12 +114,12 @@ A game names its sounds with an enum that implements `chip8::Sound` (see
 `MixerConfig`'s defaults are the levels BRYX is mixed at: music at 0.52
 under the effects, ducked to a quarter by a stinger, 1.2 s crossfades, and
 a `tanh` soft limiter after a master gain of 1.5. `Mixer` works without a
-device, so a game can test its own sound logic against it headless.
+device, so a program can test its own sound logic against it headless.
 `Mixer::voice_count` and `Mixer::music_track` report what is sounding.
 
 ## Working on scores
 
-A game renders at build time and plays what it embedded. A program that
+A program that embeds its sound renders at build time and plays what it embedded. A program that
 works on scores, an editor or a tracker, renders at run time and reads the
 score itself; these calls are for it.
 

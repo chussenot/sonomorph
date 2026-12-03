@@ -12,7 +12,7 @@ description: Render .score files with the studio, store them as QOA, and play th
 The studio renders `.score` files: timed notes on named instruments (a
 sampled orchestra, an analog-style synth), through group buses, aux
 reverbs and delays, and a master with a limiter, in 32-bit float stereo at
-48 kHz. A game stores music and stingers as QOA and decodes them as they
+48 kHz. A program that embeds its sound stores music and stingers as QOA and decodes them as they
 play; effects go the chip8 way, as mono mu-law pitched by playback rate.
 
 ```mermaid
@@ -166,9 +166,9 @@ debug build of the studio is several times slower.
 To play without threads, call `Studio::note_on`, `note_off` and `set`
 between calls to `next_block`.
 
-## Playing in a game
+## Playing embedded sound
 
-A game's sounds implement `advanced::Sound`, returning a `Clip`:
+A program's sounds implement `advanced::Sound`, returning a `Clip`:
 `Clip::Qoa(bytes)` for music and stingers, `Clip::MuLaw(bytes)` for
 effects. The commands are chip8's (`advanced::Command` is
 `chip8::Command`), with one difference in how music sounds: the advanced

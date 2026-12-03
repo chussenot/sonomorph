@@ -1,7 +1,7 @@
 //! The audio device both engines play on (`output` feature): one `cpal`
-//! output stream whose callback owns a mixer. The game thread reaches the
+//! output stream whose callback owns a mixer. The program's thread reaches the
 //! mixer only through a channel of commands, so the callback never waits on
-//! a lock the game holds.
+//! a lock the program holds.
 
 use std::fmt;
 use std::sync::mpsc::{Receiver, Sender};
@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 
-/// Why the device could not be opened. A game should carry on silent.
+/// Why the device could not be opened. A program should carry on silent.
 #[derive(Debug)]
 pub enum OutputError {
     /// The host has no output device (a headless machine).
@@ -92,7 +92,7 @@ impl<C: Send + 'static> Device<C> {
     }
 
     /// Never blocks. If the stream has died the command is dropped and the
-    /// game goes on silent.
+    /// program goes on silent.
     pub(crate) fn send(&self, command: C) {
         let _ = self.commands.send(command);
     }

@@ -8,7 +8,7 @@ description = "A synthesis engine (chiptune ABC, a sampled orchestra and analog-
 repository = "https://github.com/chussenot/sonomorph"
 readme = "README.md"
 keywords = ["audio", "chiptune", "synthesizer", "live", "abc"]
-categories = ["multimedia::audio", "game-development"]
+categories = ["multimedia::audio"]
 
 [features]
 # Nothing by default: a consumer asks for the half it needs where it needs
@@ -88,7 +88,7 @@ required-features = ["midi"]
 
 [[bin]]
 # A command-line renderer, to audition a score or measure it from a script.
-# Built only with `render`, so a game that depends on the library never
+# Built only with `render`, so a program that depends on the library never
 # builds it.
 name = "sonomorph-render"
 required-features = ["render"]
