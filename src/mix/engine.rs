@@ -3,8 +3,8 @@
 //! looping music track, crossfaded on change and held back while a sound
 //! that holds the music plays. An engine supplies what its voices and
 //! tracks read and its music gain law ([`Backend`]); voice stealing, the
-//! duck and level envelopes, the hold, the crossfade bookkeeping and the
-//! soft limit are here, once.
+//! duck, level and volume envelopes, the hold, the crossfade bookkeeping
+//! and the soft limit are here, once.
 //!
 //! It runs inside the audio callback: it allocates nothing after
 //! construction and blocks on nothing. The `mixer_golden` integration test
@@ -56,6 +56,9 @@ pub(crate) trait Backend: 'static {
     /// Whether a music change waits until `sound` has finished.
     fn holds_music(sound: Self::Sound) -> bool;
 
+    /// How `sound` ranks when a voice must be stolen.
+    fn priority(sound: Self::Sound) -> u8;
+
     /// A track's `sample` at crossfade position `level` (0..1) under the
     /// music's gain: each engine's own curve, in its own order of
     /// multiplication, so its output is bit for bit what it was before the
@@ -69,6 +72,8 @@ struct Voice<O> {
     right: f32,
     /// New music waits while this voice sounds.
     holds_music: bool,
+    /// Stolen after every voice of a lower one.
+    priority: u8,
     /// 1 while playing; falls to 0 at `fade_step` a frame once cut.
     fade: f32,
     fade_step: f32,
@@ -96,6 +101,9 @@ pub(crate) struct Mixer<B: Backend> {
     duck_now: f32,
     effects_on: bool,
     music_on: bool,
+    /// The volume asked for, and where its easing is now.
+    volume: f32,
+    volume_now: f32,
     /// A music change waiting for the held sounds to finish.
     pending: Option<Option<B::Sound>>,
     /// `fn() -> B`, not `B`: the mixer is `Send` whatever the marker is.
@@ -119,6 +127,8 @@ impl<B: Backend> Mixer<B> {
             duck_now: 1.0,
             effects_on: true,
             music_on: true,
+            volume: 1.0,
+            volume_now: 1.0,
             pending: None,
             backend: PhantomData,
         }
@@ -179,15 +189,35 @@ impl<B: Backend> Mixer<B> {
                 let Some(source) = B::one_shot(sound, pitch, &self.rates) else {
                     return;
                 };
+                let holds_music = B::holds_music(sound);
+                let priority = B::priority(sound);
                 if self.voices.len() >= self.config.voices {
-                    self.voices.remove(0);
+                    // Steal the lowest-ranked voice, the oldest among
+                    // equals; a sound that holds the music outranks any
+                    // that does not. A sound outranked by every voice is
+                    // not played.
+                    let rank = |holds: bool, priority: u8| (u8::from(holds), priority);
+                    let Some(victim) = self
+                        .voices
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, v)| rank(v.holds_music, v.priority))
+                        .filter(|(_, v)| {
+                            rank(v.holds_music, v.priority) <= rank(holds_music, priority)
+                        })
+                        .map(|(i, _)| i)
+                    else {
+                        return;
+                    };
+                    self.voices.remove(victim);
                 }
                 let (l, r) = pan_gains(pan);
                 self.voices.push(Voice {
                     source,
                     left: gain * l,
                     right: gain * r,
-                    holds_music: B::holds_music(sound),
+                    holds_music,
+                    priority,
                     fade: 1.0,
                     fade_step: 0.0,
                 });
@@ -210,6 +240,7 @@ impl<B: Backend> Mixer<B> {
                 }
             }
             Command::MusicLevel(level) => self.music_level = level.clamp(0.0, 1.0),
+            Command::Volume(volume) => self.volume = volume.clamp(0.0, 1.0),
             Command::Enable { effects, music } => {
                 self.effects_on = effects;
                 self.music_on = music;
@@ -252,6 +283,9 @@ impl<B: Backend> Mixer<B> {
                 self.duck_now += (1.0 - self.duck_now) * (dt / duck_release_secs * 4.0).min(1.0);
             }
             let music_gain = music_gain * self.music_level_now * self.duck_now;
+            // The volume eases like the music level. At 1, asked for or
+            // reached, it multiplies by exactly 1: nothing changes.
+            self.volume_now += (self.volume - self.volume_now) * (dt * 6.0).min(1.0);
             for track in &mut self.music {
                 track.level = if track.level < track.target {
                     (track.level + fade_step).min(track.target)
@@ -264,7 +298,10 @@ impl<B: Backend> Mixer<B> {
             }
             // Soft limit: transparent at normal levels, never a hard clip
             // when a dozen sounds start on the same frame.
-            let (l, r) = ((left * master).tanh(), (right * master).tanh());
+            let (l, r) = (
+                (left * master * self.volume_now).tanh(),
+                (right * master * self.volume_now).tanh(),
+            );
             match frame {
                 [mono] => *mono = (l + r) * 0.5,
                 [a, b, rest @ ..] => {
@@ -287,6 +324,16 @@ impl<B: Backend> Mixer<B> {
     /// Voices sounding now (effects and stingers).
     pub(crate) fn voice_count(&self) -> usize {
         self.voices.len()
+    }
+
+    /// Each voice's rank, oldest first: whether it holds the music, and
+    /// its priority.
+    #[cfg(test)]
+    pub(crate) fn ranks(&self) -> Vec<(bool, u8)> {
+        self.voices
+            .iter()
+            .map(|v| (v.holds_music, v.priority))
+            .collect()
     }
 
     /// The loop the music is heading to: the one playing or fading in.

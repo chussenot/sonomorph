@@ -57,6 +57,14 @@ pub trait Sound: Copy + PartialEq + Send + 'static {
     fn holds_music(self) -> bool {
         false
     }
+
+    /// How this sound ranks when every voice is taken: the mixer steals
+    /// the lowest-ranked voice, the oldest among equals, and never one
+    /// that holds the music while another can go. A sound outranked by
+    /// every voice is not played. 0 unless overridden.
+    fn priority(self) -> u8 {
+        0
+    }
 }
 
 /// The advanced engine's sources for the shared mixer.
@@ -174,6 +182,10 @@ impl<S: Sound> Backend for Advanced<S> {
 
     fn holds_music(sound: S) -> bool {
         sound.holds_music()
+    }
+
+    fn priority(sound: S) -> u8 {
+        sound.priority()
     }
 
     /// An equal-power crossfade.

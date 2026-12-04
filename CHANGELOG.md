@@ -32,6 +32,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
   once), resolved as the render resolves them. A player gets the tempo
   without reading the text; a build keys a render cache on exactly the
   files a score depends on. In C: `sonomorph_score.h`.
+- `Command::Volume(level)` on both mixers: the player's volume, the whole
+  mix before the soft limiter, eased like `MusicLevel` so a slider does
+  not step. A program no longer scales each `Play`'s gain and leaves the
+  effects already sounding at the old level. A `match` on `Command` that
+  lists every variant needs an arm for it.
+- `Sound::priority` on both engines' `Sound` traits (default 0): past
+  `MixerConfig::voices`, the mixer steals the lowest-ranked voice, the
+  oldest among equals, and a sound that `holds_music` ranks above any that
+  does not, so a burst of shots no longer takes the stinger's voice. A
+  sound outranked by every voice is not played. With the defaults the
+  oldest voice goes, as before, unless it holds the music and another does
+  not; the mixer goldens are unchanged.
 - `Studio::open_live_looping` and `open_live_looping_with`
   (`render-advanced`): a live studio that keeps a `loop on` score's loop.
   Every pass plays the score's notes again, with the same seeds and round

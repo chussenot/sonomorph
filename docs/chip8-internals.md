@@ -181,7 +181,7 @@ its beginning when the held sound ends.
 
 | Rule | Value |
 |---|---|
-| Voice stealing | Past `MixerConfig::voices` (32), the oldest voice is dropped |
+| Voice stealing | Past `MixerConfig::voices` (32), the lowest-ranked voice is dropped: by `Sound::priority`, a sound that holds the music above any that does not, the oldest among equals. A sound outranked by every voice is not played. |
 | Lowest pitch | 0.05; lower values are raised to it |
 | Panning | Equal power (`pan_gains`): a sound keeps its loudness across the field |
 | Crossfade | Linear, over `crossfade_secs` (1.2 s) |

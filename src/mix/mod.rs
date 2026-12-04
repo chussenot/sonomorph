@@ -47,6 +47,11 @@ pub enum Command<S> {
     /// Fade out, in a moment, the sounds that hold the music: a stinger the
     /// player has already moved past.
     CutHeld,
+    /// The overall level, 1 as mixed: the player's volume setting. It
+    /// scales everything sounding, the effects already playing included,
+    /// before the soft limiter, and gets there over a moment, so a slider
+    /// does not step. Clamped to 0..1.
+    Volume(f32),
 }
 
 /// How a mixer sounds. The defaults are the levels BRYX was mixed at.

@@ -122,9 +122,10 @@ and in how the music crossfades:
 | The crossfade | linear | equal-power (a quarter sine) |
 | `Sound` gives | `pcm() -> &[u8]` | `clip() -> Clip` |
 
-Everything else runs once, in the private `mix::engine`: voice stealing,
-the duck and level envelopes, the hold, the crossfade bookkeeping, the
-soft limit and the frame layout. Each engine supplies its two source
+Everything else runs once, in the private `mix::engine`: voice stealing
+(by `Sound::priority`, a sound that holds the music last), the duck, level
+and volume envelopes, the hold, the crossfade bookkeeping, the soft limit
+and the frame layout. Each engine supplies its two source
 types and its gain law through a crate-private `Backend` trait, and its
 public `Mixer` wraps the shared one. The `Command` enum, `MixerConfig` and
 `pan_gains` are defined in `mix` and re-exported by both engines at the

@@ -8,6 +8,11 @@
 //!   track waits for the sounds that hold the music ([`Sound::holds_music`]):
 //!   it starts when the fanfare has finished, never under it.
 //!
+//! Past [`MixerConfig::voices`], a new sound steals the lowest-ranked
+//! voice ([`Sound::priority`], a sound that holds the music ranking above
+//! any that does not), the oldest among equals. [`Command::Volume`] scales
+//! the whole mix, before the soft limiter.
+//!
 //! It is pure arithmetic over embedded mu-law bytes, tested without a
 //! device; [`Output`](super::Output) only feeds it buffers.
 
@@ -56,6 +61,14 @@ pub trait Sound: Copy + PartialEq + Send + 'static {
     /// overridden.
     fn holds_music(self) -> bool {
         false
+    }
+
+    /// How this sound ranks when every voice is taken: the mixer steals
+    /// the lowest-ranked voice, the oldest among equals, and never one
+    /// that holds the music while another can go. A sound outranked by
+    /// every voice is not played. 0 unless overridden.
+    fn priority(self) -> u8 {
+        0
     }
 }
 
@@ -126,6 +139,10 @@ impl<S: Sound> Backend for Chip8<S> {
 
     fn holds_music(sound: S) -> bool {
         sound.holds_music()
+    }
+
+    fn priority(sound: S) -> u8 {
+        sound.priority()
     }
 
     /// A linear crossfade.
@@ -228,6 +245,10 @@ mod tests {
         fn holds_music(self) -> bool {
             self == Tone::Fanfare
         }
+
+        fn priority(self) -> u8 {
+            u8::from(self == Tone::LoopB)
+        }
     }
 
     fn play(sound: Tone) -> Command<Tone> {
@@ -305,6 +326,75 @@ mod tests {
             mixer.apply(play(Tone::Blip));
         }
         assert_eq!(mixer.voice_count(), config.voices);
+    }
+
+    #[test]
+    fn a_full_mixer_steals_the_lowest_rank_and_keeps_what_holds_the_music() {
+        let config = MixerConfig {
+            voices: 2,
+            ..MixerConfig::default()
+        };
+        let mut mixer = Mixer::with_config(config, RATE);
+        // The oldest voice holds the music; the plain one after it goes.
+        mixer.apply(play(Tone::Fanfare));
+        mixer.apply(play(Tone::Blip));
+        mixer.apply(play(Tone::LoopA));
+        assert_eq!(mixer.0.ranks(), [(true, 0), (false, 0)]);
+        // A ranked sound (LoopB, priority 1) takes the plain one's voice.
+        mixer.apply(play(Tone::LoopB));
+        assert_eq!(mixer.0.ranks(), [(true, 0), (false, 1)]);
+        // A plain sound is outranked by both: it is not played.
+        mixer.apply(play(Tone::Blip));
+        assert_eq!(mixer.0.ranks(), [(true, 0), (false, 1)]);
+        // Another that holds the music outranks the ranked one.
+        mixer.apply(play(Tone::Fanfare));
+        assert_eq!(mixer.0.ranks(), [(true, 0), (true, 0)]);
+        // Equals: the oldest goes.
+        mixer.apply(play(Tone::Fanfare));
+        assert_eq!(mixer.0.ranks(), [(true, 0), (true, 0)]);
+        assert_eq!(mixer.voice_count(), 2);
+    }
+
+    #[test]
+    fn the_volume_scales_everything_sounding_and_eases_there() {
+        let mut mixer = Mixer::new(RATE);
+        // A loop, so it sounds for as long as the test needs; quiet
+        // enough that the soft limiter is linear.
+        mixer.apply(Command::Music(Some(Tone::LoopA)));
+        mixer.apply(Command::MusicLevel(0.1));
+        let mut out = vec![0.0f32; 2 * 2_048];
+        let level =
+            |out: &[f32]| (out.iter().map(|s| s * s).sum::<f32>() / out.len() as f32).sqrt();
+        let settle = |mixer: &mut Mixer<Tone>, out: &mut [f32]| {
+            for _ in 0..16 {
+                mixer.render(out, 2);
+            }
+        };
+        settle(&mut mixer, &mut out);
+        let full = level(&out);
+        assert!(full > 0.01, "audible: {full}");
+        // Halved: not at once, and then exactly.
+        mixer.apply(Command::Volume(0.5));
+        mixer.render(&mut out, 2);
+        let during = level(&out);
+        assert!(
+            during < full && during > full * 0.5,
+            "eases: {during} of {full}"
+        );
+        settle(&mut mixer, &mut out);
+        let half = level(&out);
+        assert!((half / full - 0.5).abs() < 0.02, "half: {half} of {full}");
+        // Off, and clamped.
+        mixer.apply(Command::Volume(-1.0));
+        settle(&mut mixer, &mut out);
+        assert!(level(&out) < full * 0.01, "silent: {}", level(&out));
+        mixer.apply(Command::Volume(5.0));
+        settle(&mut mixer, &mut out);
+        assert!(
+            (level(&out) / full - 1.0).abs() < 0.02,
+            "back to 1, not 5: {} of {full}",
+            level(&out)
+        );
     }
 
     #[test]
