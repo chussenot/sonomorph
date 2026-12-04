@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.2.0] - 2026-12-04
+
+Additive: every public path, feature name and render of 0.1.0 is as it
+was; the consumers bump a pin (`docs/roadmap.md`, "Consumer migration").
+The minimum supported Rust version is unchanged.
+
 ### Changed
 
 - Internal only, nothing a program sees: the two mixers run one shared
