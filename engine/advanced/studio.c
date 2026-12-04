@@ -69,6 +69,9 @@
 #include "studio_sampler.h"
 #include "studio_synth.h"
 
+/* SONOMORPH: the views over a parsed score (sonomorph_score.h). */
+#include "sonomorph_score.h"
+
 #define MAX_INST 48
 #define MAX_BUS 8
 #define MAX_AUX 6
@@ -200,6 +203,12 @@ typedef struct {
      * outside such an include, so a score without them reads as before. */
     double at;
     float transpose;
+    /* SONOMORPH: what the parse read, for sonomorph_score.h: `title`, and
+     * every file it opened or an instrument named, once each. Neither is
+     * read by the render. */
+    char title[128];
+    struct { char *path; int kind; } *inputs;
+    int ninputs, capinputs;
 } Score;
 
 static int fail(Score *s, const char *file, int line, const char *msg, const char *arg)
@@ -446,6 +455,27 @@ static int add_ramp(Score *s, Ramp r)
     return 0;
 }
 
+/* SONOMORPH: remember a file the score reads, once per path and kind. */
+static int add_input(Score *s, const char *path, int kind)
+{
+    for (int i = 0; i < s->ninputs; i++)
+        if (s->inputs[i].kind == kind && !strcmp(s->inputs[i].path, path)) return 0;
+    if (s->ninputs == s->capinputs) {
+        int cap = s->capinputs ? s->capinputs * 2 : 16;
+        void *p = realloc(s->inputs, (size_t)cap * sizeof *s->inputs);
+        if (!p) return -1;
+        s->inputs = p;
+        s->capinputs = cap;
+    }
+    char *copy = malloc(strlen(path) + 1);
+    if (!copy) return -1;
+    strcpy(copy, path);
+    s->inputs[s->ninputs].path = copy;
+    s->inputs[s->ninputs].kind = kind;
+    s->ninputs++;
+    return 0;
+}
+
 static int parse_line(Score *s, const char *file, int ln, const char *dir, char *line, int depth)
 {
     char *tok[64];
@@ -464,7 +494,16 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
     if (!nt) return 0;
     const char *cmd = tok[0];
 
-    if (!strcmp(cmd, "score") || !strcmp(cmd, "title")) return 0;
+    if (!strcmp(cmd, "score")) return 0;
+    if (!strcmp(cmd, "title")) {
+        /* SONOMORPH: kept for the views; the render never reads it. */
+        s->title[0] = 0;
+        for (int i = 1; i < nt; i++) {
+            size_t len = strlen(s->title);
+            snprintf(s->title + len, sizeof s->title - len, "%s%s", i > 1 ? " " : "", tok[i]);
+        }
+        return 0;
+    }
     if (!strcmp(cmd, "rate") && nt > 1) { s->rate = atoi(tok[1]); return 0; }
     if (!strcmp(cmd, "length") && nt > 1) { s->length = atof(tok[1]); return 0; }
     if (!strcmp(cmd, "loop") && nt > 1) { s->loop = !strcmp(tok[1], "on"); return 0; }
@@ -622,6 +661,7 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
             if (!strcmp(k, "sfz")) {
                 in->kind = KIND_SAMPLER;
                 join(s, dir, v, in->sfz, sizeof in->sfz);
+                if (add_input(s, in->sfz, SONO_INPUT_SAMPLE_MAP)) return fail(s, file, ln, "out of memory", NULL);
             } else if (!strcmp(k, "bus")) {
                 in->bus = find_bus(s, v);
                 if (in->bus < 0) return fail(s, file, ln, "unknown bus (declare it first)", v);
@@ -689,6 +729,10 @@ static int parse_file(Score *s, const char *path, int depth)
 {
     FILE *f = fopen(path, "r");
     if (!f) return fail(s, path, 0, "cannot open", NULL);
+    if (add_input(s, path, depth ? SONO_INPUT_INCLUDE : SONO_INPUT_SCORE)) {
+        fclose(f);
+        return fail(s, path, 0, "out of memory", NULL);
+    }
     char dir[512];
     dir_of(path, dir, sizeof dir);
     char line[4096];
@@ -793,6 +837,8 @@ static void free_score(Score *s)
     }
     free(s->notes);
     free(s->ramps);
+    for (int i = 0; i < s->ninputs; i++) free(s->inputs[i].path);
+    free(s->inputs);
 }
 
 /* SONOMORPH: a score opened for rendering, a block at a time: everything
@@ -826,6 +872,9 @@ struct StStudio {
      * milliseconds, so a turned knob does not step. */
     int live;
     uint32_t live_notes;   /* how many live notes so far: their seeds */
+    /* SONOMORPH: parsed and not opened (sonomorph_score_parse): the score
+     * is read, nothing is built, and st_studio_block renders nothing. */
+    int parsed_only;
     float live_now[4][MAX_INST][P_COUNT];
     float live_next[4][MAX_INST][P_COUNT];
     float live_goal[4][MAX_INST][P_COUNT];
@@ -1239,6 +1288,7 @@ long st_studio_length(const StStudio *st) { return st->keep_frames; }
 
 int st_studio_block(StStudio *st, const float **left, const float **right)
 {
+    if (st->parsed_only) return 0;
     /* The names the render loop has always used. */
     Score *const sp = &st->s;
     StStudio *const rs = st;
@@ -1532,4 +1582,145 @@ void st_render_free(StRender *r)
     free(r->frames);
     r->frames = NULL;
     r->frame_count = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* SONOMORPH: a parsed score, through views (sonomorph_score.h).        */
+
+StStudio *sono_score_parse(const char *path, const char *library, char *err, size_t errlen)
+{
+    StStudio *st = calloc(1, sizeof *st);
+    if (!st) {
+        if (err && errlen) snprintf(err, errlen, "%s: out of memory", path);
+        return NULL;
+    }
+    Score *const sp = &st->s;
+    if (library) snprintf(sp->library, sizeof sp->library, "%s", library);
+    sp->err = err;
+    sp->errlen = errlen;
+    sp->rate = ST_DEFAULT_RATE;
+    sp->seed = 1;
+    st->parsed_only = 1;
+    if (parse_file(sp, path, 0)) {
+        st_studio_close(st);
+        return NULL;
+    }
+    /* The defaults studio_open applies before it builds anything, so the
+     * view says what a render would use. */
+    if (!sp->ntempo) { sp->tempo_beat[0] = 0; sp->tempo_bpm[0] = 120; sp->ntempo = 1; }
+    sort_tempo(sp);
+    if (!sp->nbus) {
+        memset(&sp->bus[0], 0, sizeof sp->bus[0]);
+        snprintf(sp->bus[0].name, sizeof sp->bus[0].name, "main");
+        sp->bus[0].key = -1;
+        sp->nbus = 1;
+    }
+    for (int i = 0; i < sp->ninst; i++) {
+        if (sp->inst[i].bus < 0) sp->inst[i].bus = 0;
+        if (sp->inst[i].poly < 1) sp->inst[i].poly = 1;
+    }
+    sp->err = NULL;
+    sp->errlen = 0;
+    return st;
+}
+
+static void sono_copy_name(char *out, size_t n, const char *in)
+{
+    size_t len = strnlen(in, n - 1);
+    memcpy(out, in, len);
+    out[len] = 0;
+}
+
+void sono_score_info(const StStudio *st, SonoScoreInfo *out)
+{
+    const Score *s = &st->s;
+    memset(out, 0, sizeof *out);
+    sono_copy_name(out->title, sizeof out->title, s->title);
+    out->rate = s->rate;
+    out->loop = s->loop;
+    out->length = s->length;
+    out->tail = s->tail;
+    out->tempo_count = s->ntempo;
+    out->instrument_count = s->ninst;
+    out->bus_count = s->nbus;
+    out->aux_count = s->naux;
+    out->note_count = s->nnotes;
+    out->ramp_count = s->nramps;
+    out->input_count = s->ninputs;
+    out->has_limit = s->has_limit;
+    out->limit_db = s->limit_db;
+    out->master_gain_db = s->master_gain_db;
+}
+
+int sono_score_tempo(const StStudio *st, int index, SonoTempoInfo *out)
+{
+    const Score *s = &st->s;
+    if (index < 0 || index >= s->ntempo) return -1;
+    out->beat = s->tempo_beat[index];
+    out->bpm = s->tempo_bpm[index];
+    return 0;
+}
+
+int sono_score_instrument(const StStudio *st, int index, SonoScoreInstrumentInfo *out)
+{
+    const Score *s = &st->s;
+    if (index < 0 || index >= s->ninst) return -1;
+    const Inst *in = &s->inst[index];
+    memset(out, 0, sizeof *out);
+    sono_copy_name(out->name, sizeof out->name, in->name);
+    out->kind = in->kind;
+    out->bus = in->bus;
+    out->gain_db = in->gain_db;
+    out->pan = in->pan;
+    out->polyphony = in->poly;
+    out->send_count = in->nsend;
+    if (in->kind == KIND_SAMPLER) sono_copy_name(out->sample_map, sizeof out->sample_map, in->sfz);
+    return 0;
+}
+
+int sono_score_bus(const StStudio *st, int index, SonoScoreBusInfo *out)
+{
+    const Score *s = &st->s;
+    if (index < 0 || index >= s->nbus) return -1;
+    const Bus *b = &s->bus[index];
+    memset(out, 0, sizeof *out);
+    sono_copy_name(out->name, sizeof out->name, b->name);
+    out->gain_db = b->gain_db;
+    out->eq_count = b->neq;
+    out->has_comp = b->has_comp;
+    out->key = b->key;
+    out->send_count = b->nsend;
+    return 0;
+}
+
+int sono_score_aux(const StStudio *st, int index, SonoScoreAuxInfo *out)
+{
+    const Score *s = &st->s;
+    if (index < 0 || index >= s->naux) return -1;
+    const Aux *a = &s->aux[index];
+    memset(out, 0, sizeof *out);
+    sono_copy_name(out->name, sizeof out->name, a->name);
+    out->kind = a->kind;
+    out->gain_db = a->gain_db;
+    return 0;
+}
+
+const char *sono_score_input(const StStudio *st, int index, int *kind)
+{
+    const Score *s = &st->s;
+    if (index < 0 || index >= s->ninputs) return NULL;
+    if (kind) *kind = s->inputs[index].kind;
+    return s->inputs[index].path;
+}
+
+long sono_score_view_size(int which)
+{
+    switch (which) {
+    case 0: return (long)sizeof(SonoScoreInfo);
+    case 1: return (long)sizeof(SonoTempoInfo);
+    case 2: return (long)sizeof(SonoScoreInstrumentInfo);
+    case 3: return (long)sizeof(SonoScoreBusInfo);
+    case 4: return (long)sizeof(SonoScoreAuxInfo);
+    default: return -1;
+    }
 }

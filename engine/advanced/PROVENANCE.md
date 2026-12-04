@@ -23,6 +23,7 @@ as BRYX rendered it, within 0.1%.
 | `studio_sampler.[ch]` | The SFZ-subset loader and the sampler voice: zones, velocity layers, loops, stacks |
 | `studio_fx.[ch]` | FDN reverb, ping-pong delay, biquads, compressor, lookahead limiter |
 | `sonomorph_studio.c` | The 16-bit dither and the seamless QOA encode, as BRYX's `audio/render.c` did them, as library calls |
+| `sonomorph_score.h` | A score parsed and not opened, read through fixed view structs (`sono_score_*`); the bodies end `studio.c`, where `Score` is visible |
 | `tests/test_*.c` | Each module's own checks |
 
 ## What changed in the move
@@ -73,6 +74,15 @@ as BRYX rendered it, within 0.1%.
   offset to every beat and every pitch the included file writes, through
   nested includes. Without those keys both offsets are zero and a score
   parses exactly as it did: `tests/studio_render.rs` passes unchanged.
+- **Parsed and not opened.** `sono_score_parse` runs the parser and the
+  defaults `studio_open` applies before it builds anything (the tempo,
+  the `main` bus), and stops: no sample is decoded, no effect built, no
+  note scheduled, and `st_studio_block` on it renders nothing. The
+  `sono_score_*` views copy what the score declares into fixed structs
+  (`sonomorph_score.h`). For them the parser now keeps two things it
+  used to drop: `title`, and the path of every file it opens or an
+  `sfz=` names, once each (`Score.inputs`). The render reads neither;
+  every probe's fingerprint is unchanged.
 
 ## Rules
 

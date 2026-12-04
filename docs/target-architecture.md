@@ -40,7 +40,7 @@ added is additive.
 flowchart TB
     subgraph c["C engines (build time; render, render-advanced)"]
         chip8c["engine/chip8"]
-        studioc["engine/advanced<br/>+ sonomorph_score.c (new)"]
+        studioc["engine/advanced<br/>+ sonomorph_score.h (new)"]
         vendor["engine/vendor"]
     end
     subgraph ffi["Safe wrappers"]
@@ -82,7 +82,7 @@ What is new is marked. Everything else exists today and keeps its path.
 
 | Layer | Today | Target | Why |
 |---|---|---|---|
-| C engines | two trees, two shims | the same, plus `engine/advanced/sonomorph_score.c` | the `.score` view ([Formats](formats.md)) |
+| C engines | two trees, two shims | the same, plus `engine/advanced/sonomorph_score.h` (bodies at the end of `studio.c`) | the `.score` view ([Formats](formats.md)) |
 | Wrappers | `chip8::{render, song, jam, midi}`, `advanced::{render, studio, live}` | the same, plus `advanced::score` | same |
 | Shared core | `Command`, `MixerConfig`, `pan_gains` defined in `chip8::mixer`; the state machine written twice | `src/mix/`: the definitions and one state machine generic over a sample source; both mixers instantiate it | one place to fix, no namespace lie; output unchanged by fingerprint |
 | Engine mixers | `chip8::Mixer<S>`, `advanced::Mixer<S>` | the same types, same methods, same output | consumers' code and sound unchanged |
@@ -98,10 +98,10 @@ whole is visible; the right column says what changes.
 ```text
 sonomorph/
 ├── Cargo.toml                  features unchanged: render, render-advanced, jam, midi, output
-├── build.rs                    unchanged, plus sonomorph_score.c in the studio's list
+├── build.rs                    unchanged
 ├── engine/
 │   ├── chip8/                  unchanged (an interface: see Principles 5)
-│   ├── advanced/               + sonomorph_score.c, the view shim
+│   ├── advanced/               + sonomorph_score.h, the view's contract
 │   └── vendor/                 unchanged
 ├── library/                    unchanged
 ├── src/
@@ -151,7 +151,7 @@ both keep the old one:
 | Feature | Stays | Change |
 |---|---|---|
 | `render` | yes | none |
-| `render-advanced` | yes | also builds `sonomorph_score.c`; gates `advanced::score` |
+| `render-advanced` | yes | gates `advanced::score` |
 | `jam`, `midi` | yes | none |
 | `output` | yes | also exposes `output::Mix` and `open_mix`; `LiveOutput` as today |
 | `default = []` | yes | none |

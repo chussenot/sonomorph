@@ -22,6 +22,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- `advanced::score` (`render-advanced`): a `.score` parsed and not
+  rendered. `Score::open` reads the score and its includes and stops
+  there, and says what the render would use: the title, rate, loop flag,
+  length and tail, the tempo map with the includes' `at=` applied
+  (`bpm_at`, `seconds_at`), the instruments with their kinds and sample
+  maps, the buses and aux returns in the studio's order, and every file
+  the parse read (`inputs`: the score, each include, each sample map,
+  once), resolved as the render resolves them. A player gets the tempo
+  without reading the text; a build keys a render cache on exactly the
+  files a score depends on. In C: `sonomorph_score.h`.
 - The documentation gains an *Evolution* section: the audit of the crate
   and its four consumers (`docs/audit.md`), the assessment of ABC and
   `.score` and the decision against a shared musical model

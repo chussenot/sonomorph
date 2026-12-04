@@ -13,7 +13,7 @@ pub const BLOCK_FRAMES: usize = 32;
 
 /// `engine/advanced/studio.h`'s `StStudio`: opaque.
 #[repr(C)]
-struct StStudio {
+pub(crate) struct StStudio {
     _private: [u8; 0],
 }
 

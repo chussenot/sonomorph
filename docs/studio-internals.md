@@ -19,6 +19,7 @@ use them, read [The advanced engine](advanced.md).
 | `studio_fx.[ch]` | Reverb (8-line feedback delay network), delay, biquads, compressor, lookahead limiter |
 | `studio_common.c` | Seeded RNG, dB and MIDI helpers, the ADSR, patch defaults |
 | `sonomorph_studio.c` | 16-bit dither and the seamless QOA encode |
+| `sonomorph_score.h` | The views over a parsed score (`advanced::score`); their bodies end `studio.c` |
 
 Every module follows three rules:
 

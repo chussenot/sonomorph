@@ -54,7 +54,7 @@ flowchart TB
 | `engine/vendor/` | `dr_flac.h` (decodes the samples), `qoa.h` (encodes renders) |
 | `library/` | The instrument library: `.inc` palettes, SFZ maps, FLAC samples |
 | `src/chip8/` | chip8's wrappers, mu-law codec, mixer and output |
-| `src/advanced/` | The studio's wrappers, QOA decoder, mixer, live player and outputs |
+| `src/advanced/` | The studio's wrappers, the `.score` view, QOA decoder, mixer, live player and outputs |
 | `src/mix/` | What both mixers share: the commands, the configuration, the pan law, and the state machine they run (private; see [The mixers](#the-mixers)) |
 | `src/device.rs` | The audio device both engines share |
 | `scripts/check-contracts.sh` | The checks CI runs for what consumers rely on: `output` links no C compiler; the chip8 C tree compiles as Electric Pulse's Makefile compiles it |
@@ -72,7 +72,7 @@ gated on the feature that needs it.
 | `render` | `libsonomorph_chip8.a` from `engine/chip8/` | `chip8::{render, song}` |
 | `jam` | adds `audio_jam.c` | `chip8::jam` |
 | `midi` | adds `midi_export.c` | `chip8::midi` |
-| `render-advanced` | `libsonomorph_studio.a` from `engine/advanced/` | `advanced::{render, studio, live}` |
+| `render-advanced` | `libsonomorph_studio.a` from `engine/advanced/` | `advanced::{render, score, studio, live}` |
 | `output` | nothing (links `cpal`) | `device`, `chip8::output`, `advanced::output` |
 | `render-advanced` + `output` | both of the above | `advanced::live_output` |
 

@@ -85,9 +85,10 @@ which makes it unfit as a model but fit as an **export surface**: the
    what it accepts is what renders, and the goldens check both at once. No
    Rust parser duplicates either.
 2. **A read-only view for `.score`**, `advanced::score`, built like
-   `chip8::song::Song`: a Sonomorph-owned C shim (`sonomorph_score.c`)
-   copies the parsed `Score` into fixed view structs whose sizes a test
-   checks on both sides. It exposes what the two consumers need (tempo map,
+   `chip8::song::Song`: a Sonomorph-owned header (`sonomorph_score.h`,
+   its bodies at the end of `studio.c`, where the parser's `Score` is
+   visible) parses a score without opening it and copies what it declares
+   into fixed view structs whose sizes a test checks on both sides. It exposes what the two consumers need (tempo map,
    instruments and their kinds, buses, auxes, the resolved include tree,
    the loop flag, the rate) and nothing that would commit the engine to a
    schema. Gated by `render-advanced`, since it needs the parser.

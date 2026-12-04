@@ -32,6 +32,8 @@ mod output;
 pub mod qoa;
 #[cfg(feature = "render-advanced")]
 mod render;
+#[cfg(feature = "render-advanced")]
+pub mod score;
 mod stream;
 #[cfg(feature = "render-advanced")]
 mod studio;
@@ -49,5 +51,7 @@ pub use mixer::{Clip, Mixer, Sound};
 pub use output::Output;
 #[cfg(feature = "render-advanced")]
 pub use render::{render_score, render_score_with, Render, RenderError, LIBRARY};
+#[cfg(feature = "render-advanced")]
+pub use score::Score;
 #[cfg(feature = "render-advanced")]
 pub use studio::{Param, Refused, Studio, Target, TargetKind, BLOCK_FRAMES};
