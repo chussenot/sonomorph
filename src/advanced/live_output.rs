@@ -4,7 +4,7 @@
 use std::fmt;
 use std::path::Path;
 
-use crate::device::{Device, Mix, OutputError};
+use crate::output::{Device, Mix, OutputError};
 
 use super::live::{live, LiveControl, LiveEvent, LivePlayer, LiveTap, QueueFull};
 use super::render::{RenderError, LIBRARY};

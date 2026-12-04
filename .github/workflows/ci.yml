@@ -38,6 +38,11 @@ jobs:
         run: cargo clippy --all-targets --features midi -- -D warnings
       - name: cargo clippy (all features)
         run: cargo clippy --all-targets --all-features -- -D warnings
+      # What consumers rely on that no cargo test sees: `output` alone
+      # links no C compiler, and the chip8 C tree still compiles the way
+      # Electric Pulse's Makefile compiles it (scripts/check-contracts.sh).
+      - name: consumer contracts
+        run: sh scripts/check-contracts.sh
       - name: cargo test
         run: cargo test --all-features
         env:

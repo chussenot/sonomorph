@@ -8,10 +8,20 @@
 //!   track waits for the sounds that hold the music ([`Sound::holds_music`]):
 //!   it starts when the fanfare has finished, never under it.
 //!
+//! Past [`MixerConfig::voices`], a new sound steals the lowest-ranked
+//! voice ([`Sound::priority`], a sound that holds the music ranking above
+//! any that does not), the oldest among equals. [`Command::Volume`] scales
+//! the whole mix, before the soft limiter.
+//!
 //! It is pure arithmetic over embedded mu-law bytes, tested without a
 //! device; [`Output`](super::Output) only feeds it buffers.
 
-use super::mulaw;
+use std::marker::PhantomData;
+
+use crate::mix::engine::{self, Backend, Looping, OneShot, Rates};
+use crate::mix::sample_at;
+
+pub use crate::mix::{pan_gains, Command, MixerConfig};
 
 /// A sound the mixer can play: a handle to embedded samples.
 ///
@@ -42,7 +52,7 @@ use super::mulaw;
 /// }
 /// ```
 pub trait Sound: Copy + PartialEq + Send + 'static {
-    /// The sound's samples: mono, 8-bit mu-law ([`mulaw`]), at the
+    /// The sound's samples: mono, 8-bit mu-law ([`mulaw`](super::mulaw)), at the
     /// mixer's [`MixerConfig::sample_rate`]. Read in place, never copied.
     fn pcm(self) -> &'static [u8];
 
@@ -52,141 +62,100 @@ pub trait Sound: Copy + PartialEq + Send + 'static {
     fn holds_music(self) -> bool {
         false
     }
-}
 
-/// What a program asks the mixer to do.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Command<S> {
-    /// A one-shot sound.
-    Play {
-        /// The sound.
-        sound: S,
-        /// Its level, 1 as rendered.
-        gain: f32,
-        /// Its stereo position, -1 (left) to 1 (right).
-        pan: f32,
-        /// Its playback rate, 1 as rendered; 2 is an octave up and twice as
-        /// short.
-        pitch: f32,
-        /// Above 0, the music is lowered for that many seconds: a stinger.
-        duck: f32,
-    },
-    /// Switch the music to this loop, or to silence, crossfading. Asking
-    /// for the track already playing changes nothing.
-    Music(Option<S>),
-    /// The music's level from the program's state: 1 in play, lower in a pause.
-    MusicLevel(f32),
-    /// The player's sound setting: effects on or off, music on or off.
-    Enable {
-        /// Whether effects and stingers sound. Turning them off silences
-        /// the ones playing.
-        effects: bool,
-        /// Whether music sounds. It fades rather than stopping.
-        music: bool,
-    },
-    /// Fade out, in a moment, the sounds that hold the music: a stinger the
-    /// player has already moved past.
-    CutHeld,
-}
-
-/// How a mixer sounds. The defaults are the levels BRYX was mixed at.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MixerConfig {
-    /// The rate every [`Sound::pcm`] was rendered at, in Hz.
-    pub sample_rate: f32,
-    /// Voices that can sound at once; past this the oldest is stolen.
-    pub voices: usize,
-    /// The music's level under the effects.
-    pub music_gain: f32,
-    /// The music's level, relative, while a stinger plays.
-    pub duck_level: f32,
-    /// How long one music loop takes to crossfade into the next, and to
-    /// fade in or out, in seconds.
-    pub crossfade_secs: f32,
-    /// How fast ducking releases once the stinger is done, in seconds.
-    pub duck_release_secs: f32,
-    /// Overall level, into the soft limiter (`tanh`).
-    pub master: f32,
-    /// How quickly [`Command::CutHeld`] silences a held sound: fast, but
-    /// not a click. In seconds.
-    pub cut_secs: f32,
-}
-
-impl Default for MixerConfig {
-    fn default() -> Self {
-        Self {
-            sample_rate: 22_050.0,
-            voices: 32,
-            music_gain: 0.52,
-            duck_level: 0.25,
-            crossfade_secs: 1.2,
-            duck_release_secs: 0.5,
-            master: 1.5,
-            cut_secs: 0.08,
-        }
+    /// How this sound ranks when every voice is taken: the mixer steals
+    /// the lowest-ranked voice, the oldest among equals, and never one
+    /// that holds the music while another can go. A sound outranked by
+    /// every voice is not played. 0 unless overridden.
+    fn priority(self) -> u8 {
+        0
     }
 }
 
+/// The chip8 engine's sources for the shared mixer: mu-law bytes, read
+/// in place.
+struct Chip8<S>(PhantomData<S>);
+
+/// An effect: mu-law read at `step` samples per output frame.
 struct Voice {
     data: &'static [u8],
     pos: f64,
     step: f64,
-    left: f32,
-    right: f32,
-    /// New music waits while this voice sounds.
-    holds_music: bool,
-    /// 1 while playing; falls to 0 at `fade_step` a frame once cut.
-    fade: f32,
-    fade_step: f32,
 }
 
-struct Loop<S> {
-    sound: S,
+impl OneShot for Voice {
+    fn next(&mut self) -> (f32, f32) {
+        let s = sample_at(self.data, self.pos);
+        self.pos += self.step;
+        (s, s)
+    }
+
+    fn finished(&self) -> bool {
+        self.pos >= self.data.len() as f64
+    }
+}
+
+/// A music loop: mu-law read at the rate ratio, wrapping at the end.
+pub(crate) struct Loop {
     data: &'static [u8],
-    pos: f64,
-    /// 0..1 crossfade level, moving toward `target`.
-    level: f32,
-    target: f32,
+    pub(crate) pos: f64,
+    step: f64,
+}
+
+impl Looping for Loop {
+    fn next(&mut self) -> (f32, f32) {
+        if self.data.is_empty() {
+            return (0.0, 0.0);
+        }
+        let s = sample_at(self.data, self.pos);
+        self.pos += self.step;
+        if self.pos >= self.data.len() as f64 {
+            self.pos -= self.data.len() as f64;
+        }
+        (s, s)
+    }
+}
+
+impl<S: Sound> Backend for Chip8<S> {
+    type Sound = S;
+    type OneShot = Voice;
+    type Looping = Loop;
+
+    fn one_shot(sound: S, pitch: f64, rates: &Rates) -> Option<Voice> {
+        Some(Voice {
+            data: sound.pcm(),
+            pos: 0.0,
+            step: rates.rate_ratio * pitch,
+        })
+    }
+
+    fn looping(sound: S, rates: &Rates) -> Loop {
+        Loop {
+            data: sound.pcm(),
+            pos: 0.0,
+            step: rates.rate_ratio,
+        }
+    }
+
+    fn holds_music(sound: S) -> bool {
+        sound.holds_music()
+    }
+
+    fn priority(sound: S) -> u8 {
+        sound.priority()
+    }
+
+    /// A linear crossfade.
+    fn crossfade(sample: f32, level: f32, music_gain: f32) -> f32 {
+        sample * level * music_gain
+    }
 }
 
 /// Effects, stingers and one music loop, mixed into a stereo stream.
 ///
 /// Feed it [`Command`]s with [`apply`](Self::apply) and pull samples with
 /// [`render`](Self::render). Neither allocates after construction.
-pub struct Mixer<S: Sound> {
-    config: MixerConfig,
-    /// Sound samples per output frame at pitch 1.
-    rate_ratio: f64,
-    output_rate: f32,
-    voices: Vec<Voice>,
-    /// The playing loop first; at most one fading one after it.
-    music: Vec<Loop<S>>,
-    music_level: f32,
-    music_level_now: f32,
-    duck_secs: f32,
-    duck_now: f32,
-    effects_on: bool,
-    music_on: bool,
-    /// A music change waiting for the held sounds to finish.
-    pending: Option<Option<S>>,
-}
-
-/// Equal-power stereo gains for a pan in -1..1: a sound keeps its loudness
-/// as it moves across the field.
-pub fn pan_gains(pan: f32) -> (f32, f32) {
-    let angle = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
-    (angle.cos(), angle.sin())
-}
-
-/// Linear interpolation into `data` (mu-law bytes, read in place) at
-/// fractional position `pos`. Past the end is silence.
-fn sample_at(data: &[u8], pos: f64) -> f32 {
-    let i = pos as usize;
-    let frac = (pos - i as f64) as f32;
-    let a = data.get(i).map_or(0.0, |&b| mulaw::sample(b));
-    let b = data.get(i + 1).map_or(0.0, |&b| mulaw::sample(b));
-    a + (b - a) * frac
-}
+pub struct Mixer<S: Sound>(engine::Mixer<Chip8<S>>);
 
 impl<S: Sound> Mixer<S> {
     /// A mixer with the default [`MixerConfig`], writing at `output_rate`
@@ -197,210 +166,40 @@ impl<S: Sound> Mixer<S> {
 
     /// A mixer with `config`, writing at `output_rate` Hz.
     pub fn with_config(config: MixerConfig, output_rate: u32) -> Self {
-        let voices = config.voices.max(1);
-        Self {
-            config: MixerConfig { voices, ..config },
-            rate_ratio: f64::from(config.sample_rate) / f64::from(output_rate.max(1)),
-            output_rate: output_rate.max(1) as f32,
-            voices: Vec::with_capacity(voices),
-            music: Vec::with_capacity(2),
-            music_level: 1.0,
-            music_level_now: 1.0,
-            duck_secs: 0.0,
-            duck_now: 1.0,
-            effects_on: true,
-            music_on: true,
-            pending: None,
-        }
+        Self(engine::Mixer::with_config(config, output_rate))
     }
 
     /// The configuration this mixer runs with.
     pub fn config(&self) -> &MixerConfig {
-        &self.config
-    }
-
-    /// Whether a sound that holds the music is still sounding.
-    fn music_held(&self) -> bool {
-        self.voices.iter().any(|v| v.holds_music && v.fade > 0.0)
-    }
-
-    /// Crossfade to `next` now.
-    fn switch_music(&mut self, next: Option<S>) {
-        let current = self.music_track();
-        if current == next {
-            return;
-        }
-        for playing in &mut self.music {
-            playing.target = 0.0;
-        }
-        self.music.retain(|l| l.level > 0.0);
-        if self.music.len() > 1 {
-            // Never more than one loop fading out: drop the quietest.
-            self.music.truncate(1);
-        }
-        if let Some(sound) = next {
-            self.music.insert(
-                0,
-                Loop {
-                    sound,
-                    data: sound.pcm(),
-                    pos: 0.0,
-                    level: 0.0,
-                    target: 1.0,
-                },
-            );
-        }
+        self.0.config()
     }
 
     /// Carries out one command.
     pub fn apply(&mut self, command: Command<S>) {
-        match command {
-            Command::Play {
-                sound,
-                gain,
-                pan,
-                pitch,
-                duck,
-            } => {
-                if !self.effects_on {
-                    return;
-                }
-                if duck > 0.0 {
-                    self.duck_secs = self.duck_secs.max(duck);
-                }
-                if self.voices.len() >= self.config.voices {
-                    self.voices.remove(0);
-                }
-                let (l, r) = pan_gains(pan);
-                self.voices.push(Voice {
-                    data: sound.pcm(),
-                    pos: 0.0,
-                    step: self.rate_ratio * f64::from(pitch.max(0.05)),
-                    left: gain * l,
-                    right: gain * r,
-                    holds_music: sound.holds_music(),
-                    fade: 1.0,
-                    fade_step: 0.0,
-                });
-            }
-            Command::Music(next) => {
-                if next.is_some() && self.music_held() {
-                    // The old track still fades out now; the new one waits
-                    // for the held sounds to finish (`render`).
-                    self.switch_music(None);
-                    self.pending = Some(next);
-                } else {
-                    self.pending = None;
-                    self.switch_music(next);
-                }
-            }
-            Command::CutHeld => {
-                let step = 1.0 / (self.config.cut_secs * self.output_rate);
-                for voice in self.voices.iter_mut().filter(|v| v.holds_music) {
-                    voice.fade_step = step;
-                }
-            }
-            Command::MusicLevel(level) => self.music_level = level.clamp(0.0, 1.0),
-            Command::Enable { effects, music } => {
-                self.effects_on = effects;
-                self.music_on = music;
-                if !effects {
-                    self.voices.clear();
-                }
-            }
-        }
+        self.0.apply(command);
     }
 
     /// Fills `out` (interleaved, `channels` per frame) with the mix. One
     /// channel gets both sides summed; past two, the rest are silent.
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
-        let channels = channels.max(1);
-        let dt = 1.0 / self.output_rate;
-        let fade_step = dt / self.config.crossfade_secs;
-        let MixerConfig {
-            music_gain,
-            duck_level,
-            duck_release_secs,
-            master,
-            ..
-        } = self.config;
-        for frame in out.chunks_mut(channels) {
-            let (mut left, mut right) = (0.0f32, 0.0f32);
-            for voice in &mut self.voices {
-                let s = sample_at(voice.data, voice.pos) * voice.fade;
-                left += s * voice.left;
-                right += s * voice.right;
-                voice.pos += voice.step;
-                voice.fade = (voice.fade - voice.fade_step).max(0.0);
-            }
-            // Music: level eases toward its target (pause, mode), the duck
-            // holds while a stinger plays and releases after.
-            let music_target = if self.music_on { self.music_level } else { 0.0 };
-            self.music_level_now += (music_target - self.music_level_now) * (dt * 6.0).min(1.0);
-            if self.duck_secs > 0.0 {
-                self.duck_secs -= dt;
-                self.duck_now += (duck_level - self.duck_now) * (dt * 30.0).min(1.0);
-            } else {
-                self.duck_now += (1.0 - self.duck_now) * (dt / duck_release_secs * 4.0).min(1.0);
-            }
-            let music_gain = music_gain * self.music_level_now * self.duck_now;
-            for track in &mut self.music {
-                track.level = if track.level < track.target {
-                    (track.level + fade_step).min(track.target)
-                } else {
-                    (track.level - fade_step).max(track.target)
-                };
-                if track.data.is_empty() {
-                    continue;
-                }
-                let s = sample_at(track.data, track.pos) * track.level * music_gain;
-                left += s;
-                right += s;
-                track.pos += self.rate_ratio;
-                if track.pos >= track.data.len() as f64 {
-                    track.pos -= track.data.len() as f64;
-                }
-            }
-            // Soft limit: transparent at normal levels, never a hard clip
-            // when a dozen sounds start on the same frame.
-            let (l, r) = ((left * master).tanh(), (right * master).tanh());
-            match frame {
-                [mono] => *mono = (l + r) * 0.5,
-                [a, b, rest @ ..] => {
-                    *a = l;
-                    *b = r;
-                    rest.fill(0.0);
-                }
-                [] => {}
-            }
-        }
-        self.voices
-            .retain(|v| v.pos < v.data.len() as f64 && v.fade > 0.0);
-        self.music.retain(|t| t.target > 0.0 || t.level > 0.0);
-        if self.pending.is_some() && !self.music_held() {
-            if let Some(next) = self.pending.take() {
-                self.switch_music(next);
-            }
-        }
+        self.0.render(out, channels);
     }
 
     /// Voices sounding now (effects and stingers).
     pub fn voice_count(&self) -> usize {
-        self.voices.len()
+        self.0.voice_count()
     }
 
     /// The loop the music is heading to: the one playing or fading in.
     pub fn music_track(&self) -> Option<S> {
-        self.music
-            .first()
-            .filter(|l| l.target > 0.0)
-            .map(|l| l.sound)
+        self.0.music_track()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chip8::mulaw;
     use std::sync::OnceLock;
 
     const RATE: u32 = 22_050;
@@ -445,6 +244,10 @@ mod tests {
 
         fn holds_music(self) -> bool {
             self == Tone::Fanfare
+        }
+
+        fn priority(self) -> u8 {
+            u8::from(self == Tone::LoopB)
         }
     }
 
@@ -526,19 +329,88 @@ mod tests {
     }
 
     #[test]
+    fn a_full_mixer_steals_the_lowest_rank_and_keeps_what_holds_the_music() {
+        let config = MixerConfig {
+            voices: 2,
+            ..MixerConfig::default()
+        };
+        let mut mixer = Mixer::with_config(config, RATE);
+        // The oldest voice holds the music; the plain one after it goes.
+        mixer.apply(play(Tone::Fanfare));
+        mixer.apply(play(Tone::Blip));
+        mixer.apply(play(Tone::LoopA));
+        assert_eq!(mixer.0.ranks(), [(true, 0), (false, 0)]);
+        // A ranked sound (LoopB, priority 1) takes the plain one's voice.
+        mixer.apply(play(Tone::LoopB));
+        assert_eq!(mixer.0.ranks(), [(true, 0), (false, 1)]);
+        // A plain sound is outranked by both: it is not played.
+        mixer.apply(play(Tone::Blip));
+        assert_eq!(mixer.0.ranks(), [(true, 0), (false, 1)]);
+        // Another that holds the music outranks the ranked one.
+        mixer.apply(play(Tone::Fanfare));
+        assert_eq!(mixer.0.ranks(), [(true, 0), (true, 0)]);
+        // Equals: the oldest goes.
+        mixer.apply(play(Tone::Fanfare));
+        assert_eq!(mixer.0.ranks(), [(true, 0), (true, 0)]);
+        assert_eq!(mixer.voice_count(), 2);
+    }
+
+    #[test]
+    fn the_volume_scales_everything_sounding_and_eases_there() {
+        let mut mixer = Mixer::new(RATE);
+        // A loop, so it sounds for as long as the test needs; quiet
+        // enough that the soft limiter is linear.
+        mixer.apply(Command::Music(Some(Tone::LoopA)));
+        mixer.apply(Command::MusicLevel(0.1));
+        let mut out = vec![0.0f32; 2 * 2_048];
+        let level =
+            |out: &[f32]| (out.iter().map(|s| s * s).sum::<f32>() / out.len() as f32).sqrt();
+        let settle = |mixer: &mut Mixer<Tone>, out: &mut [f32]| {
+            for _ in 0..16 {
+                mixer.render(out, 2);
+            }
+        };
+        settle(&mut mixer, &mut out);
+        let full = level(&out);
+        assert!(full > 0.01, "audible: {full}");
+        // Halved: not at once, and then exactly.
+        mixer.apply(Command::Volume(0.5));
+        mixer.render(&mut out, 2);
+        let during = level(&out);
+        assert!(
+            during < full && during > full * 0.5,
+            "eases: {during} of {full}"
+        );
+        settle(&mut mixer, &mut out);
+        let half = level(&out);
+        assert!((half / full - 0.5).abs() < 0.02, "half: {half} of {full}");
+        // Off, and clamped.
+        mixer.apply(Command::Volume(-1.0));
+        settle(&mut mixer, &mut out);
+        assert!(level(&out) < full * 0.01, "silent: {}", level(&out));
+        mixer.apply(Command::Volume(5.0));
+        settle(&mut mixer, &mut out);
+        assert!(
+            (level(&out) / full - 1.0).abs() < 0.02,
+            "back to 1, not 5: {} of {full}",
+            level(&out)
+        );
+    }
+
+    #[test]
     fn music_switches_by_crossfade_and_a_repeat_request_is_ignored() {
         let mut mixer = Mixer::new(RATE);
         mixer.apply(Command::Music(Some(Tone::LoopA)));
         mixer.apply(Command::Music(Some(Tone::LoopA)));
-        assert_eq!(mixer.music.len(), 1, "same track: no restart");
+        assert_eq!(mixer.0.music.len(), 1, "same track: no restart");
         let mut out = vec![0.0f32; 2 * RATE as usize];
         mixer.render(&mut out, 2);
         mixer.apply(Command::Music(Some(Tone::LoopB)));
         assert_eq!(mixer.music_track(), Some(Tone::LoopB));
-        assert_eq!(mixer.music.len(), 2, "the old loop fades out");
+        assert_eq!(mixer.0.music.len(), 2, "the old loop fades out");
         mixer.render(&mut out, 2);
         mixer.render(&mut out, 2);
-        assert_eq!(mixer.music.len(), 1, "and is gone after the crossfade");
+        assert_eq!(mixer.0.music.len(), 1, "and is gone after the crossfade");
         mixer.apply(Command::Music(None));
         assert_eq!(mixer.music_track(), None);
     }
@@ -586,7 +458,10 @@ mod tests {
             "started {played:.1}s in, under a {fanfare:.1}s fanfare"
         );
         assert_eq!(mixer.music_track(), Some(Tone::LoopB));
-        assert!(mixer.music[0].pos < 2.0 * 2_205.0, "and from its start");
+        assert!(
+            mixer.0.music[0].source.pos < 2.0 * 2_205.0,
+            "and from its start"
+        );
     }
 
     #[test]

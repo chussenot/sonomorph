@@ -35,7 +35,7 @@ the studio works inside is in [Inside the studio](studio-internals.md).
 |---|---|---|---|
 | Render (build time, `render-advanced`) | `advanced::render_score(path, rate)` | `Render`: float stereo | Deterministic on a machine: every voice's randomness comes from the score's `seed`. Across machines the last bits of a float can differ (libm is chosen per CPU), so cache renders per machine, as a build's `OUT_DIR` does. Reentrant: render on as many threads as there are scores. |
 | Render a block at a time (`render-advanced`) | `advanced::Studio::open(path, rate)`, then `next_block()` | Left and right, up to 32 frames | The same samples as `render_score`, bit for bit, as they are made. After `open`, no allocation, no lock, no file: callable from an audio callback. |
-| Play it live (`render-advanced`) | `advanced::Studio::open_live(path, rate)`, `advanced::live(studio, capacity)` | A `LiveControl` to send notes and parameters, a `LivePlayer` to render | Notes start within a block (under a millisecond). No allocation while playing. The same performance renders the same samples. |
+| Play it live (`render-advanced`) | `advanced::Studio::open_live(path, rate)` (or `open_live_looping`, for a `loop on` score that plays its notes every pass), `advanced::live(studio, capacity)` | A `LiveControl` to send notes and parameters, a `LivePlayer` to render | Notes start within a block (under a millisecond). No allocation while playing. The same performance renders the same samples; a looping live studio renders the offline loop's samples. |
 | Store music | `Render::to_qoa()` | QOA bytes | 16-bit TPDF dither from a fixed seed, then QOA (about 3.2 bits a sample). A loop's predictor is warmed on its own end, so the wrap does not click. |
 | Store an effect | `render_score(path, Some(44_100))`, `Render::to_s16()`, `advanced::fold_effect`, `chip8::mulaw::encode` | mu-law bytes at 22,050 Hz | Rendered at twice the effect rate, folded to mono behind a 63-tap anti-alias filter. |
 | Play (run time) | `advanced::Mixer`, `advanced::Output` (`output`) | interleaved `f32` frames | QOA decoded a slice at a time and resampled with a cubic. No allocation and no lock on the callback's path. |
@@ -77,6 +77,9 @@ itself:
 A score opened with `Studio::open_live` is a rig: its instruments, buses
 and effects, waiting to be played. It needs no `length` and never ends.
 If it holds notes, they play once from the start, as a backing.
+`Studio::open_live_looping` is the same rig, but a `loop on` score plays
+its notes again every pass, with its effects running on across the seam:
+the backing is the rendered loop, played live and played over.
 
 ```rust
 use sonomorph::advanced::{live, LiveEvent, Param, Studio, Target, TargetKind};

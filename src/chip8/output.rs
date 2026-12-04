@@ -1,6 +1,6 @@
 //! The chip8 mixer on the default audio device (`output` feature).
 
-use crate::device::{Device, Mix, OutputError};
+use crate::output::{Device, Mix, OutputError};
 
 use super::mixer::{Command, Mixer, MixerConfig, Sound};
 
@@ -41,6 +41,21 @@ impl<S: Sound> Output<S> {
     pub fn open_with(config: MixerConfig) -> Result<Self, OutputError> {
         let device = Device::open(|rate| Mixer::with_config(config, rate))?;
         Ok(Self { device })
+    }
+
+    /// As [`open_with`](Self::open_with), and where there is no device or
+    /// it refuses, a silent output: every command is accepted and
+    /// dropped, one line on stderr says why, and the program goes on
+    /// ([`Device::open_or_silent`]).
+    pub fn open_or_silent(config: MixerConfig) -> Self {
+        let device = Device::open_or_silent(|rate| Mixer::with_config(config, rate));
+        Self { device }
+    }
+
+    /// Whether this output is the silent one
+    /// [`open_or_silent`](Self::open_or_silent) gave for want of a device.
+    pub fn is_silent(&self) -> bool {
+        self.device.is_silent()
     }
 
     /// Hands a command to the mixer; it applies at the start of the next

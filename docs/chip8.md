@@ -104,12 +104,13 @@ A program names its sounds with an enum that implements `chip8::Sound` (see
 
 | Command | Effect |
 |---|---|
-| `Play { sound, gain, pan, pitch, duck }` | A one-shot voice. Past `MixerConfig::voices`, the oldest voice is stolen. `duck > 0` lowers the music for that many seconds. |
+| `Play { sound, gain, pan, pitch, duck }` | A one-shot voice. Past `MixerConfig::voices`, the lowest-ranked voice is stolen (`Sound::priority`, a sound that `holds_music` above any that does not), the oldest among equals; a sound outranked by every voice is not played. `duck > 0` lowers the music for that many seconds. |
 | `Music(Some(sound))` | Crossfades to that loop. Asking for the loop already playing changes nothing. If a sound that `holds_music` is sounding, the new loop waits for it to end. |
 | `Music(None)` | Fades the music out. |
 | `MusicLevel(level)` | The music's level, eased toward `level` (0 to 1). |
 | `Enable { effects, music }` | The player's sound setting. |
 | `CutHeld` | Fades out, within `MixerConfig::cut_secs`, the sounds that hold the music. |
+| `Volume(level)` | The player's volume: the whole mix, effects already sounding included, eased toward `level` (0 to 1) before the soft limiter. |
 
 `MixerConfig`'s defaults are the levels BRYX is mixed at: music at 0.52
 under the effects, ducked to a quarter by a stinger, 1.2 s crossfades, and

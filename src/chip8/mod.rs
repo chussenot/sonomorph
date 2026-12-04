@@ -38,7 +38,7 @@ mod render;
 pub mod song;
 
 #[cfg(feature = "output")]
-pub use crate::device::OutputError;
+pub use crate::output::OutputError;
 #[cfg(feature = "jam")]
 pub use jam::{JamSection, JamSession, MAX_SECTION_SECONDS};
 #[cfg(feature = "midi")]

@@ -18,6 +18,12 @@ nav:
       - Inside chip8: chip8-internals.md
       - Inside the studio: studio-internals.md
   - Development: development.md
+  - Evolution:
+      - Audit: audit.md
+      - Formats: formats.md
+      - Target architecture: target-architecture.md
+      - Roadmap: roadmap.md
+      - Design, a shared library: library-design.md
 
 theme:
   name: material

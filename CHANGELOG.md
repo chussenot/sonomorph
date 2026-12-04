@@ -7,6 +7,96 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.2.0] - 2026-12-04
+
+Additive: every public path, feature name and render of 0.1.0 is as it
+was; the consumers bump a pin (`docs/roadmap.md`, "Consumer migration").
+The minimum supported Rust version is unchanged.
+
+### Changed
+
+- Internal only, nothing a program sees: the two mixers run one shared
+  state machine (`src/mix/engine.rs`) over each engine's own sources and
+  crossfade law. `Command`, `MixerConfig` and `pan_gains` are defined in
+  the private `mix` module and re-exported where they were
+  (`chip8::Command` and `advanced::Command` were and are the same type).
+  Their output is unchanged bit for bit: `tests/mixer_golden.rs` holds a
+  checksum of each mixer over a scripted session, taken before the move.
+- CI runs `scripts/check-contracts.sh`: `output` alone pulls in no C
+  compiler, and the chip8 engine's C files compile the way Electric
+  Pulse's Makefile compiles them.
+- `scripts/check-consumers.sh`: builds and tests Electric Pulse, Megablast,
+  M Studio and Polyfall against the checkout, each in a copy that points
+  at it, without touching them; `docs/roadmap.md` records the run that
+  every consumer passed before this release, and the migration steps each
+  one has (a pin bump) and may take (the additions above).
+
+### Added
+
+- `sonomorph::output` (`output` feature): the device layer, public. The
+  `Mix` trait is what the device's callback runs (`apply` a command,
+  `render` a buffer) and `Device::open` runs any implementation of it on
+  the default output device, with the program's own command type. A
+  program that mixes a studio under the effects mixer in one callback
+  implements `Mix` once instead of carrying a `cpal` stream of its own.
+  `chip8::Output`, `advanced::Output` and `advanced::LiveOutput` are
+  unchanged, and are now this on top; `OutputError` is the same type at
+  its old paths.
+- `Output::open_or_silent` on both engines, and `output::Device::open_or_silent`:
+  where there is no device or it refuses, a silent output whose commands
+  are accepted and dropped, with one line on stderr, so a program that
+  must run anywhere stops writing that wrapper itself. `is_silent` says
+  which it got.
+- `advanced::score` (`render-advanced`): a `.score` parsed and not
+  rendered. `Score::open` reads the score and its includes and stops
+  there, and says what the render would use: the title, rate, loop flag,
+  length and tail, the tempo map with the includes' `at=` applied
+  (`bpm_at`, `seconds_at`), the instruments with their kinds and sample
+  maps, the buses and aux returns in the studio's order, and every file
+  the parse read (`inputs`: the score, each include, each sample map,
+  once), resolved as the render resolves them. A player gets the tempo
+  without reading the text; a build keys a render cache on exactly the
+  files a score depends on. In C: `sonomorph_score.h`.
+- `sonomorph-render --measure <in> [<out>] [rate]` prints, one `key
+  value` a line, what a preview script computes from the written file:
+  frames, rate, length, sample peak and integrated RMS in dBFS, samples at
+  full scale, the audible length, whether a `.score` loops, the loop seam
+  (the jump across the wrap against the piece's own steps, and the level
+  step), and the RMS of every quarter second. Measured on the render
+  itself, before quantization; the output file is optional with it.
+- `Studio::open_live_looping` and `open_live_looping_with`
+  (`render-advanced`): a live studio that keeps a `loop on` score's loop.
+  Every pass plays the score's notes again, with the same seeds and round
+  robins as the offline render's passes, and the effects run on across
+  the seam, so from the pass the render keeps on the live loop's blocks
+  are the render's, sample for sample. A program that loops a score live
+  no longer opens a second studio before every seam. `open_live` is
+  unchanged: a score's notes play once. In C: `st_studio_open_live_loop`.
+- `Command::Volume(level)` on both mixers: the player's volume, the whole
+  mix before the soft limiter, eased like `MusicLevel` so a slider does
+  not step. A program no longer scales each `Play`'s gain and leaves the
+  effects already sounding at the old level. A `match` on `Command` that
+  lists every variant needs an arm for it.
+- `Sound::priority` on both engines' `Sound` traits (default 0): past
+  `MixerConfig::voices`, the mixer steals the lowest-ranked voice, the
+  oldest among equals, and a sound that `holds_music` ranks above any that
+  does not, so a burst of shots no longer takes the stinger's voice. A
+  sound outranked by every voice is not played. With the defaults the
+  oldest voice goes, as before, unless it holds the music and another does
+  not; the mixer goldens are unchanged.
+- `docs/library-design.md`: the design, for review and not implemented,
+  of a sample `Library` shared by studios and a rig that opens without
+  files (Megablast's P13 and P14): the memory model, the ownership rules
+  across threads and the C hook it needs.
+- The documentation gains an *Evolution* section: the audit of the crate
+  and its four consumers (`docs/audit.md`), the assessment of ABC and
+  `.score` and the decision against a shared musical model
+  (`docs/formats.md`), the target architecture with its compatibility
+  rules and risks (`docs/target-architecture.md`), and the phased roadmap
+  tracked with `bd` (`docs/roadmap.md`).
+
 ## [0.1.0] - 2026-12-04
 
 ### Changed

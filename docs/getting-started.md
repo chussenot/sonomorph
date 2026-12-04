@@ -120,6 +120,29 @@ sonomorph-render theme.score theme.wav                 # studio, stereo
 
 A third argument sets the sample rate.
 
+### Measure a render from a script
+
+`--measure` prints what a preview script would otherwise compute from the
+file, one `key value` a line on stdout, from the render itself before any
+quantization. The output file is optional with it.
+
+```sh
+sonomorph-render --measure theme.score            # print only
+sonomorph-render --measure theme.score theme.wav  # and write the file
+```
+
+| Key | What it is |
+|---|---|
+| `frames`, `channels`, `rate`, `seconds` | The render's size |
+| `peak_dbfs` | The sample peak; above 0, a 16-bit file clips |
+| `rms_dbfs` | The integrated RMS |
+| `full_scale` | How many samples reach full scale |
+| `sounding_secs` | Until the last sample above -60 dBFS: a one-shot's audible length |
+| `loop` | `1` for `loop on`, `0` otherwise; only for a `.score` |
+| `seam_jump` | The wrap, last frame to first: the largest jump on a channel against the 99.9th percentile of the piece's own frame-to-frame steps. Around 1 is a step the piece takes anyway; far above it, a click |
+| `seam_level_db` | The level of the first second against the last, in dB |
+| `rms_dbfs_quarters` | The RMS of every quarter second, comma-separated |
+
 Two examples run the whole pipeline in one process:
 
 ```sh
