@@ -24,6 +24,20 @@ CI (`.github/workflows/ci.yml`) runs these on Linux, plus:
 - the tests again on the minimum Rust version;
 - `cargo doc` with warnings as errors.
 
+Two scripts check what the consumers rely on:
+
+```sh
+sh scripts/check-contracts.sh    # `output` links no C compiler; the chip8 C tree compiles as Electric Pulse's Makefile compiles it
+sh scripts/check-consumers.sh    # builds and tests each consumer against this checkout, in a copy, without touching it
+```
+
+The first runs in CI. The second needs the consumers' checkouts (next to
+this one, under `$SONOMORPH_CONSUMERS`, or named with `--electric-pulse`,
+`--megablast`, `--mstudio` and `--polyfall`), a C compiler and the ALSA
+headers, and some minutes: Megablast's build script renders its
+soundtrack with the studio. It is the check to run before a release, and
+its report is what the [roadmap](roadmap.md#consumer-migration) records.
+
 ## Which test checks what
 
 | Test | Checks |

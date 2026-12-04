@@ -47,24 +47,37 @@ green; nothing merges on red.
 
 ### Phase 6: what is run, and how
 
-`scripts/check-consumers.sh <consumer checkout>...` builds each consumer
-against the working tree **without editing the consumer**: Cargo's
-`[patch]` and path overrides are written to a temporary `.cargo/config.toml`
-outside the consumer, the submodule is overridden by a path, the CLI is
-built from here and run on the consumer's scores. It prints a verdict per
-consumer and never writes into one.
+`scripts/check-consumers.sh` builds and tests each consumer against the
+working tree **without editing the consumer**: every build runs in a copy
+(its `target/`, `.git` and own copy of Sonomorph left behind) whose
+Sonomorph dependency is pointed here: a symlink in place of the
+submodule, Cargo's `--config` `[patch]` for the git dependency, the path
+dependency rewritten in the copy, and the CLI built from here and run on
+the consumer's scores. It prints one line per step and never writes into
+a consumer. `docs/development.md` says how to run it.
 
-| Consumer | Build | Test | Expected |
-|---|---|---|---|
-| Electric Pulse | `cargo build` with `vendor/sonomorph` overridden; the Makefile's engine targets with `ENGINE_DIR` pointed here | its cargo tests, `test-abc` goldens | green: the chip8 C files are identical to its pin |
-| Megablast | with and without `--features audio` (the no-audio build must stay a build) | `cargo test` (its `Band` and `Director` tests render live studios) | green; its `build.rs` renders every cue, which takes minutes |
-| M Studio | `studio/` with this checkout as the sibling | `cargo test` in `control/` and `studio/` | green |
-| Polyfall | nothing to build against; `sonomorph-render` from here on `audio/*.score` | frame counts against the committed assets' durations | identical |
+Run on this branch's HEAD, before 0.2.0, with the consumers at their
+current pins (Electric Pulse `d13a522`, Megablast `c644547`, M Studio the
+sibling checkout; Polyfall names no revision):
+
+| Consumer | Step | Result |
+|---|---|---|
+| Electric Pulse | `make test-abc`, `render-demos`, `export-midi`, `mcp` with `vendor/sonomorph` replaced by this checkout | ok: its nine chip8 C files compile under its `-Werror` flags and its ABC goldens pass |
+| Electric Pulse | `cargo test` of its gui (`sonomorph` with `jam,midi` through the submodule path) | ok, 46 tests |
+| Megablast | `cargo test` with `audio` (its `build.rs` renders every cue with the studio; its `Band`, `Director` and `audiocap` tests render live studios) | ok, 193 unit tests and its integration tests; no deprecation warning |
+| Megablast | `cargo build --no-default-features` | ok: no audio, no C compiler |
+| M Studio | `cargo test` and `cargo clippy -D warnings` of `studio/` | ok, 13 tests, clippy clean |
+| Polyfall | `sonomorph-render --measure` on its 6 music scores and 17 effects at 44100 Hz | ok: every music render has the committed asset's duration to the sample; 16 of the 17 effects are bit-identical to the committed WAVs, and `logo.wav` differs by one LSB in places (the committed file was rendered on another machine: `tanh` differs by an ulp between C libraries, as `tests/mixer_golden.rs` documents) |
+
+Nothing a consumer compiles against changed shape. The one addition that
+could have been felt, the `Command::Volume` variant, was not: no consumer
+matches on `Command` exhaustively.
 
 ## Consumer migration
 
-Written in full once Phase 6 has run against the finished 0.2.0
-(`sono-hm8.6`). The shape, from the [target architecture](target-architecture.md#migration-consumer-by-consumer):
+What each consumer does to take 0.2.0, and what it may take up after. The
+required steps are a pin bump each; everything else is optional and
+independent, and none of it is needed to stay green.
 
 ### Electric Pulse
 
@@ -73,7 +86,9 @@ Written in full once Phase 6 has run against the finished 0.2.0
 2. Nothing in `src/chip8.rs` changes: `chip8::{render_file_u8, Song,
    JamSession, export_midi, RenderStats, MidiExportStats, JamSection}` and
    `chip8::song::{FxBus, Waveform}` are as they were.
-3. The Makefile's `ENGINE_SRC` list is still the seven files, unchanged.
+3. The Makefile's `ENGINE_SRC` list is still the same files; they compile
+   under its `-Werror` flags, and CI here checks that they keep doing so
+   (`scripts/check-contracts.sh`).
 4. `make test-engine` runs Sonomorph's own tests with `jam,midi`; they are
    green on the tag.
 
@@ -84,11 +99,27 @@ Written in full once Phase 6 has run against the finished 0.2.0
 2. Nothing else is required: `render_score`, `fold_effect`, `LIBRARY`,
    `Clip`, `Command`, `Mixer`, `MixerConfig`, `Sound`, `Studio`, `Param`,
    `Target`, `TargetKind`, `BLOCK_FRAMES`, `QoaStream` and `mulaw::encode`
-   are unchanged.
-3. Then, each on its own: replace the `device` module in `src/audio/mod.rs`
-   with `output::Device::open(Band::new)` (one stream, the mixer's own
-   limiter over the live passes); replace the pass-per-seam with the looping
-   live studio; replace the `.inc` hash with `advanced::score` inputs.
+   are unchanged. `Command` has a new variant, `Volume`; `Msg::Command`
+   forwards it without matching, so nothing to add.
+3. Then, each on its own, in the order that pays first:
+    - **P7, P8**: send `Command::Volume(level)` from the VOLUME setting
+      instead of scaling each `Play`'s gain, and give `Cue::priority` to the
+      stinger and `megablast_fired` (or leave it: a sound that
+      `holds_music` is already stolen last).
+    - **P11**: open each theme with `Studio::open_live_looping` and keep it
+      across seams; the pass-per-seam logic and the spare studio per seam
+      go. `Studio::length` is one pass and `lead_in` where the first starts,
+      which is what the seam timing needs.
+    - **P12**: replace the `device` module in `src/audio/mod.rs` with
+      `output::Device::open(band)` where `Band` implements `output::Mix`
+      (one stream, one clock, the mixer's own limiter over the live
+      passes), and `Device::open_or_silent` for the machine without a
+      device.
+    - **P9**: key the render cache on `advanced::score::Score::open(score)?.inputs()`
+      instead of hashing every `.inc` in sight.
+    - **P13, P14**: [the library design](library-design.md), once the
+      looping studio has been adopted and the cost of a cue change measured
+      again.
 
 ### M Studio
 
@@ -97,14 +128,16 @@ Written in full once Phase 6 has run against the finished 0.2.0
 2. Pin the live engine: either a `rev` on a git dependency instead of the
    sibling path, or a documented checkout of the same commit beside the
    repository. This closes the known limit in `docs/internals/studio.md`.
-3. Then: read the tempo map through `advanced::score` instead of scanning
-   the rig's text.
+3. Then: read the tempo map through `advanced::score` (`bpm_at`,
+   `seconds_at`) instead of scanning the rig's text.
 
 ### Polyfall
 
 Nothing. `mise run audio` builds the CLI at whatever revision it names; on
-0.2.0 it renders the same files. `--measure` can replace the measurement
-half of `tools/sound/bench.py` when it lands.
+0.2.0 it renders the same files (checked above). `sonomorph-render
+--measure` can replace the measurement half of `tools/sound/bench.py`:
+its `peak_dbfs`, `rms_dbfs`, `sounding_secs`, `seam_jump` and
+`rms_dbfs_quarters` are the numbers that script computes.
 
 ## Working agreements
 
