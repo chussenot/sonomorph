@@ -9,7 +9,8 @@
 //! fixed amount of decoding per frame. Ported from BRYX's mixer on its
 //! orchestral-score branch.
 
-use crate::chip8::{mulaw, pan_gains, Command, MixerConfig};
+use crate::chip8::mulaw;
+use crate::mix::{pan_gains, Command, MixerConfig};
 
 use super::stream::QoaPlayer;
 

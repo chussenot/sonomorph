@@ -38,3 +38,4 @@ pub mod advanced;
 pub mod chip8;
 #[cfg(feature = "output")]
 mod device;
+mod mix;
