@@ -138,3 +138,19 @@ fn the_band_renders_both_engines_without_a_device() {
     assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 0.5));
     assert!(out.iter().any(|s| *s != 0.0), "the blip sounds");
 }
+
+#[test]
+fn a_program_that_must_run_anywhere_opens_or_goes_silent() {
+    let device = Device::<Msg>::open_or_silent(Band::new);
+    assert_eq!(device.is_silent(), Device::<Msg>::open(Band::new).is_err());
+    device.send(Msg::Gain(0.0));
+    if device.is_silent() {
+        assert_eq!(device.sample_rate(), 48_000);
+    }
+    let output = chip8::Output::<Cue>::open_or_silent(MixerConfig::default());
+    assert_eq!(output.is_silent(), device.is_silent());
+    output.send(Command::Music(Some(Cue::Blip)));
+    let output = advanced::Output::<Cue>::open_or_silent(MixerConfig::default());
+    assert_eq!(output.is_silent(), device.is_silent());
+    output.send(Command::CutHeld);
+}

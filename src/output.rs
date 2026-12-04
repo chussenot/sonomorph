@@ -107,15 +107,20 @@ pub trait Mix: Send + 'static {
 /// playing until this is dropped.
 pub struct Device<C> {
     // Dropping the stream stops the sound; it lives as long as `Device`.
-    _stream: cpal::Stream,
+    // `None`: a silent device ([`Device::open_or_silent`]).
+    _stream: Option<cpal::Stream>,
     commands: Sender<C>,
     sample_rate: u32,
 }
+
+/// The rate a silent device reports: the studio's default.
+const SILENT_RATE: u32 = 48_000;
 
 impl<C> fmt::Debug for Device<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Device")
             .field("sample_rate", &self.sample_rate)
+            .field("silent", &self._stream.is_none())
             .finish_non_exhaustive()
     }
 }
@@ -134,6 +139,41 @@ impl<C: Send + 'static> Device<C> {
         M: Mix<Command = C>,
     {
         Self::try_open(|rate| Ok::<M, OutputError>(make(rate)))
+    }
+
+    /// As [`open`](Self::open), and where there is no device or it
+    /// refuses, a silent one: every command sent to it is dropped, one
+    /// line on stderr says why, and the program goes on. `make` is not
+    /// called then. For a program that must run anywhere (a game on a
+    /// machine without sound, a test on a server) and would otherwise
+    /// write this itself.
+    pub fn open_or_silent<M>(make: impl FnOnce(u32) -> M) -> Self
+    where
+        M: Mix<Command = C>,
+    {
+        match Self::open(make) {
+            Ok(device) => device,
+            Err(err) => {
+                eprintln!("sonomorph: {err}: playing nothing");
+                Self::silent()
+            }
+        }
+    }
+
+    /// A device with no stream: commands go nowhere.
+    fn silent() -> Self {
+        let (commands, _unread) = std::sync::mpsc::channel();
+        Self {
+            _stream: None,
+            commands,
+            sample_rate: SILENT_RATE,
+        }
+    }
+
+    /// Whether this is the silent device [`open_or_silent`](Self::open_or_silent)
+    /// gave for want of a real one.
+    pub fn is_silent(&self) -> bool {
+        self._stream.is_none()
     }
 
     /// As [`open`](Self::open), for a mix that may fail to be built (a
@@ -168,7 +208,7 @@ impl<C: Send + 'static> Device<C> {
             .play()
             .map_err(|e| OutputError::Device(e.to_string()))?;
         Ok::<Self, E>(Self {
-            _stream: stream,
+            _stream: Some(stream),
             commands,
             sample_rate: config.sample_rate,
         })
@@ -181,7 +221,8 @@ impl<C: Send + 'static> Device<C> {
         let _ = self.commands.send(command);
     }
 
-    /// The device's rate, in Hz: the rate the mix was built for.
+    /// The device's rate, in Hz: the rate the mix was built for. A silent
+    /// device reports 48,000.
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }

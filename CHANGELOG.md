@@ -41,6 +41,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
   `chip8::Output`, `advanced::Output` and `advanced::LiveOutput` are
   unchanged, and are now this on top; `OutputError` is the same type at
   its old paths.
+- `Output::open_or_silent` on both engines, and `output::Device::open_or_silent`:
+  where there is no device or it refuses, a silent output whose commands
+  are accepted and dropped, with one line on stderr, so a program that
+  must run anywhere stops writing that wrapper itself. `is_silent` says
+  which it got.
 - `sonomorph-render --measure <in> [<out>] [rate]` prints, one `key
   value` a line, what a preview script computes from the written file:
   frames, rate, length, sample peak and integrated RMS in dBFS, samples at
