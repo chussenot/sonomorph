@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+### Added
+
+- The documentation gains an *Evolution* section: the audit of the crate
+  and its four consumers (`docs/audit.md`), the assessment of ABC and
+  `.score` and the decision against a shared musical model
+  (`docs/formats.md`), the target architecture with its compatibility
+  rules and risks (`docs/target-architecture.md`), and the phased roadmap
+  tracked with `bd` (`docs/roadmap.md`).
+
 ## [0.1.0] - 2026-12-04
 
 ### Changed

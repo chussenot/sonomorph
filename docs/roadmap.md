@@ -1,0 +1,116 @@
+---
+title: Roadmap
+description: The refactoring in phases: what each delivers, which beads track it, in what order it lands, and what each consumer does when it bumps.
+---
+
+# Roadmap
+
+The phases of the refactoring described in [Target architecture](target-architecture.md).
+Work is tracked with `bd` (beads) in this repository: `bd ready` lists what
+can start, `bd show <id>` the details, `bd list --status=closed` what
+landed. Every change lands on a branch, through a pull request, with CI
+green; nothing merges on red.
+
+## Phases
+
+| Phase | Epic | Delivers | Lands as | Status |
+|---|---|---|---|---|
+| 1. Audit | `sono-69s` | [Audit](audit.md): dependencies, layers, boundary, features, API, consumers, debt; the green baseline | docs | done |
+| 2. Proposal | `sono-bli` | [Formats](formats.md), [Target architecture](target-architecture.md), this page | docs | done |
+| 3. Low-risk refactoring | `sono-sx1` | mixer goldens; `Command`/`MixerConfig` into `src/mix`; one mixer state machine; CI guards | small PRs, each green on the goldens | next |
+| 4. Formats | `sono-pdd` | `advanced::score`, the read-only `.score` view; `sonomorph-render --measure` | additive PRs | after 3 |
+| 5. Modularisation and live | `sono-0ia` | public `Mix` + `open_mix`; opt-in looping live studio; `open_or_silent`; `Command::Volume`, `Sound::priority`; the library/packed-rig design | additive PRs; one design review | after 3 |
+| 6. Consumer validation | `sono-hm8` | `scripts/check-consumers.sh`; each consumer built and tested against HEAD, read-only; migration instructions | a script, a manual workflow, this page | with 3 to 5 |
+| 7. Stabilisation | `sono-1st` | CHANGELOG, docs, the 0.2.0 bump | one PR | last |
+
+### Phase 3 in order
+
+| Step | Bead | Change | Checked by |
+|---|---|---|---|
+| 3.1 | `sono-sx1.1` | `tests/mixer_golden.rs`: a fixed command script over fixed clips, through `chip8::Mixer` and `advanced::Mixer`; FNV-1a over the rendered f32 bytes. Written against the current code and never edited to pass | itself: it must be green before 3.2 starts |
+| 3.2 | `sono-sx1.2` | `Command`, `MixerConfig`, `pan_gains` defined in `src/mix/mod.rs`; `chip8` and `advanced` re-export them. A pure move | the goldens, `cargo doc -D warnings` (links), the consumers' imports unchanged |
+| 3.3 | `sono-sx1.3` | the voice/loop/duck/hold state machine in `src/mix/engine.rs`, generic over a sample source; both `Mixer` types become instantiations. **Dropped if it is not simpler than the duplication** | the goldens bit for bit, `no_alloc` |
+| 3.4 | `sono-sx1.4` | CI: `cargo tree --features output` has no `cc`; the chip8 C files compile as Electric Pulse's Makefile lists them | CI itself |
+| 3.5 | `sono-sx1.5` | `architecture.md` and the CHANGELOG say where things are now | `mkdocs build --strict` |
+
+### Phases 4 and 5: additive, in any order
+
+| Bead | Adds | Consumer it serves |
+|---|---|---|
+| `sono-pdd.1` | `advanced::score::Score::load(path)`: rate, loop, tempo map, instruments with kinds, buses, auxes, resolved includes; `sonomorph_score.c` with a size test | M Studio (tempo), Megablast (cache key) |
+| `sono-pdd.3` | `sonomorph-render --measure`: frames, RMS per quarter second, peak dBFS, loop seam delta | Megablast, Polyfall previews |
+| `sono-0ia.1` | `output::Mix` (public) and `Output::open_mix(impl Mix)` on both engines | Megablast (one stream, one limiter) |
+| `sono-0ia.2` | `Studio::open_live_with(.., looping)` or a named constructor; default unchanged | Megablast (seams) |
+| `sono-0ia.3` | `Output::open_or_silent()` on both engines | every consumer that owns a device |
+| `sono-0ia.5` | `Command::Volume(f32)` before the limiter; `Sound::priority()` with a default that keeps today's stealing | Megablast |
+| `sono-0ia.4` | a design, reviewed before any code: a `Library` opened once and shared, a packed rig a build script writes | Megablast (memory, shipped binaries) |
+
+### Phase 6: what is run, and how
+
+`scripts/check-consumers.sh <consumer checkout>...` builds each consumer
+against the working tree **without editing the consumer**: Cargo's
+`[patch]` and path overrides are written to a temporary `.cargo/config.toml`
+outside the consumer, the submodule is overridden by a path, the CLI is
+built from here and run on the consumer's scores. It prints a verdict per
+consumer and never writes into one.
+
+| Consumer | Build | Test | Expected |
+|---|---|---|---|
+| Electric Pulse | `cargo build` with `vendor/sonomorph` overridden; the Makefile's engine targets with `ENGINE_DIR` pointed here | its cargo tests, `test-abc` goldens | green: the chip8 C files are identical to its pin |
+| Megablast | with and without `--features audio` (the no-audio build must stay a build) | `cargo test` (its `Band` and `Director` tests render live studios) | green; its `build.rs` renders every cue, which takes minutes |
+| M Studio | `studio/` with this checkout as the sibling | `cargo test` in `control/` and `studio/` | green |
+| Polyfall | nothing to build against; `sonomorph-render` from here on `audio/*.score` | frame counts against the committed assets' durations | identical |
+
+## Consumer migration
+
+Written in full once Phase 6 has run against the finished 0.2.0
+(`sono-hm8.6`). The shape, from the [target architecture](target-architecture.md#migration-consumer-by-consumer):
+
+### Electric Pulse
+
+1. `git -C vendor/sonomorph checkout 0.2.0` and commit the submodule bump,
+   as ADR-0004 prescribes.
+2. Nothing in `src/chip8.rs` changes: `chip8::{render_file_u8, Song,
+   JamSession, export_midi, RenderStats, MidiExportStats, JamSection}` and
+   `chip8::song::{FxBus, Waveform}` are as they were.
+3. The Makefile's `ENGINE_SRC` list is still the seven files, unchanged.
+4. `make test-engine` runs Sonomorph's own tests with `jam,midi`; they are
+   green on the tag.
+
+### Megablast
+
+1. `rev = "<0.2.0 commit>"` in both `[dependencies.sonomorph]` and
+   `[build-dependencies.sonomorph]`; `cargo update -p sonomorph`.
+2. Nothing else is required: `render_score`, `fold_effect`, `LIBRARY`,
+   `Clip`, `Command`, `Mixer`, `MixerConfig`, `Sound`, `Studio`, `Param`,
+   `Target`, `TargetKind`, `BLOCK_FRAMES`, `QoaStream` and `mulaw::encode`
+   are unchanged.
+3. Then, each on its own: replace the `device` module in `src/audio/mod.rs`
+   with `advanced::Output::open_mix(Band)` (one stream, the mixer's own
+   limiter over the live passes); replace the pass-per-seam with the looping
+   live studio; replace the `.inc` hash with `advanced::score` inputs.
+
+### M Studio
+
+1. `SONOMORPH_REV` in `mise.toml` to the 0.2.0 commit (renders are
+   unchanged: the CLI is).
+2. Pin the live engine: either a `rev` on a git dependency instead of the
+   sibling path, or a documented checkout of the same commit beside the
+   repository. This closes the known limit in `docs/internals/studio.md`.
+3. Then: read the tempo map through `advanced::score` instead of scanning
+   the rig's text.
+
+### Polyfall
+
+Nothing. `mise run audio` builds the CLI at whatever revision it names; on
+0.2.0 it renders the same files. `--measure` can replace the measurement
+half of `tools/sound/bench.py` when it lands.
+
+## Working agreements
+
+- A bead before a change; a lease (pact) on the files while it is made; the
+  bead closed with the PR.
+- Commits follow Conventional Commits with the subsystem as scope
+  (`refactor(mix): ...`, `feat(advanced): ...`, `ci: ...`).
+- Golden checksums and fingerprints are never updated to make a test pass.
+- No consumer repository is edited; validation is read-only.
