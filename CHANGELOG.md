@@ -32,6 +32,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
   once), resolved as the render resolves them. A player gets the tempo
   without reading the text; a build keys a render cache on exactly the
   files a score depends on. In C: `sonomorph_score.h`.
+- `docs/library-design.md`: the design, for review and not implemented,
+  of a sample `Library` shared by studios and a rig that opens without
+  files (Megablast's P13 and P14): the memory model, the ownership rules
+  across threads and the C hook it needs.
 - `Command::Volume(level)` on both mixers: the player's volume, the whole
   mix before the soft limiter, eased like `MusicLevel` so a slider does
   not step. A program no longer scales each `Play`'s gain and leaves the

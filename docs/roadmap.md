@@ -43,7 +43,7 @@ green; nothing merges on red.
 | `sono-0ia.2` | `Studio::open_live_looping` (`_with`): a `loop on` score replays its pass without end, effects running on across the seam, bit for bit the render's kept pass; `open_live` unchanged; `tests/studio_live.rs`, `tests/no_alloc.rs` | Megablast (seams) |
 | `sono-0ia.3` | `Output::open_or_silent()` on both engines | every consumer that owns a device |
 | `sono-0ia.5` | `Command::Volume(f32)`, eased, before the limiter; `Sound::priority()` (default 0: the oldest goes, a sound that holds the music last); the exact goldens unchanged | Megablast |
-| `sono-0ia.4` | a design, reviewed before any code: a `Library` opened once and shared, a packed rig a build script writes | Megablast (memory, shipped binaries) |
+| `sono-0ia.4` | [a design](library-design.md), for review before any code: a `Library` shared by `Arc` with the sets borrowed through a C hook, and a byte source for a rig without files | Megablast (memory, shipped binaries) |
 
 ### Phase 6: what is run, and how
 

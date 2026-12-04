@@ -23,6 +23,7 @@ nav:
       - Formats: formats.md
       - Target architecture: target-architecture.md
       - Roadmap: roadmap.md
+      - Design, a shared library: library-design.md
 
 theme:
   name: material

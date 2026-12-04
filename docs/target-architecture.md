@@ -244,5 +244,5 @@ known now:
 | D4 | One mixer state machine under `src/mix`, private | the duplication is the largest debt; privacy keeps the public types as they are | — |
 | D5 | A public `Mix` and `Device` in a public `output` module | Megablast reimplements the device layer today | — |
 | D6 | The looping live studio is opt-in | the current behaviour is relied on by Megablast's seams | — |
-| D7 | Distribution by git, path and submodule | 27 MB of samples; `LIBRARY` is a path | a packed library exists (`sono-0ia.4`) |
+| D7 | Distribution by git, path and submodule | 27 MB of samples; `LIBRARY` is a path | a packed library exists ([the design](library-design.md), `sono-0ia.4`) |
 | D8 | 0.2.0, additive, same MSRV | the consumers bump a line each | — |
