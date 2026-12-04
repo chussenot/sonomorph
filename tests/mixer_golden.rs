@@ -6,11 +6,14 @@
 //! updated to make a test pass: a change to them is a change to what every
 //! consumer hears, and needs a reason and a CHANGELOG entry.
 //!
-//! Two levels of check. The RMS of every tenth of a second, to four
-//! decimals, holds on any platform. The FNV-1a checksum of the float frames
-//! is exact, and the limiter's `tanh` and the crossfade's `sin` come from
-//! the platform's libm, so it is asserted where the goldens were taken
-//! (Linux on x86-64, the CI runner) and printed elsewhere.
+//! Two levels of check. The RMS of every tenth of a second, to six
+//! decimals, holds on any platform: the limiter's `tanh` and the pan's
+//! `cos` and `sin` come from the platform's libm and differ by an ulp
+//! between machines, which moves an RMS by less than 1e-7. The FNV-1a
+//! checksum of the float frames is exact to the bit, so it holds only on
+//! the machine whose libm the goldens were taken with: it is asserted with
+//! `SONOMORPH_MIXER_GOLDEN=exact` (the way to prove a refactoring
+//! bit-exact on one machine, before and after) and printed otherwise.
 //!
 //! The clips are made with integer arithmetic only, so they are the same
 //! bytes everywhere: a triangle wave and a linear-congruential noise, in
@@ -261,44 +264,46 @@ fn fnv1a(frames: &[f32]) -> u64 {
 }
 
 /// The RMS of each window of a tenth of a second, over all channels, to
-/// four decimals.
+/// six decimals. Summed in f64 so the sum's own rounding is below that.
 fn fingerprint(frames: &[f32], channels: usize) -> Vec<f32> {
     frames
         .chunks(WINDOW * channels)
         .map(|w| {
-            let rms = (w.iter().map(|s| s * s).sum::<f32>() / w.len() as f32).sqrt();
-            (rms * 10_000.0).round() / 10_000.0
+            let power = w.iter().map(|&s| f64::from(s) * f64::from(s)).sum::<f64>();
+            let rms = (power / w.len() as f64).sqrt();
+            ((rms * 1_000_000.0).round() / 1_000_000.0) as f32
         })
         .collect()
 }
 
-/// The checksum is asserted where it was taken.
-fn exact_platform() -> bool {
-    cfg!(all(target_os = "linux", target_arch = "x86_64"))
-}
+/// A libm's ulp on a sample moves a window's RMS by under 1e-7; the
+/// rounding to six decimals by up to 5e-7 on each side.
+const TOLERANCE: f32 = 2e-6;
 
 fn check(name: &str, frames: &[f32], channels: usize, checksum: u64, expected: &[f32]) {
     let got = fingerprint(frames, channels);
     let sum = fnv1a(frames);
-    if std::env::var("SONOMORPH_MIXER_GOLDEN").is_ok_and(|v| v == "print") {
+    let mode = std::env::var("SONOMORPH_MIXER_GOLDEN").unwrap_or_default();
+    if mode == "print" {
         println!("{name}: checksum 0x{sum:016x}");
         println!("{name}: fingerprint {got:?}");
+        return;
     }
     assert_eq!(got.len(), expected.len(), "{name}: windows");
     for (i, (g, e)) in got.iter().zip(expected).enumerate() {
         assert!(
-            (g - e).abs() <= 2e-4,
+            (g - e).abs() <= TOLERANCE,
             "{name}: window {i} ({:.2} s) renders {g}, the golden is {e}",
             i as f32 / 10.0
         );
     }
-    if exact_platform() {
+    if mode == "exact" {
         assert_eq!(
             sum, checksum,
             "{name}: the frames are not bit for bit the golden"
         );
     } else {
-        eprintln!("{name}: checksum 0x{sum:016x} not asserted on this platform");
+        eprintln!("{name}: checksum 0x{sum:016x} (asserted with SONOMORPH_MIXER_GOLDEN=exact)");
     }
 }
 
@@ -357,41 +362,46 @@ fn the_advanced_mixer_on_mu_law_only_matches_its_own_golden() {
 // The goldens, taken on 0.1.0 (Linux, x86-64, Rust 1.97).
 const CHIP8_STEREO: u64 = 0x93899f981791785f;
 const CHIP8_STEREO_RMS: [f32; 50] = [
-    0.0107, 0.36, 0.3607, 0.1497, 0.1475, 0.3463, 0.3456, 0.3453, 0.3454, 0.3459, 0.3459, 0.3454,
-    0.3452, 0.3453, 0.3459, 0.3459, 0.1833, 0.4457, 0.4452, 0.4451, 0.0169, 0.0162, 0.0108, 0.0069,
-    0.0044, 0.0319, 0.0628, 0.0703, 0.0668, 0.0575, 0.046, 0.0405, 0.3543, 0.3414, 0.296, 0.2664,
-    0.2641, 0.2671, 0.2769, 0.2824, 0.089, 0.0262, 0.0444, 0.0628, 0.0811, 0.2646, 0.2697, 0.2758,
-    0.2828, 0.2909,
+    0.010690, 0.360040, 0.360709, 0.149708, 0.147533, 0.346283, 0.345617, 0.345305, 0.345432,
+    0.345890, 0.345916, 0.345383, 0.345160, 0.345348, 0.345860, 0.345916, 0.183318, 0.445680,
+    0.445165, 0.445099, 0.016864, 0.016159, 0.010824, 0.006900, 0.004425, 0.031862, 0.062772,
+    0.070263, 0.066803, 0.057545, 0.045973, 0.040507, 0.354280, 0.341434, 0.295993, 0.266449,
+    0.264125, 0.267126, 0.276928, 0.282360, 0.088991, 0.026237, 0.044418, 0.062762, 0.081083,
+    0.264630, 0.269730, 0.275771, 0.282832, 0.290871,
 ];
 const CHIP8_MONO: u64 = 0x4bd01da4b594fbbe;
 const CHIP8_MONO_RMS: [f32; 50] = [
-    0.0107, 0.3383, 0.339, 0.1291, 0.1266, 0.3463, 0.3456, 0.3453, 0.3454, 0.3459, 0.3459, 0.3454,
-    0.3452, 0.3453, 0.3459, 0.3459, 0.1833, 0.4457, 0.4452, 0.4451, 0.0169, 0.0162, 0.0108, 0.0069,
-    0.0044, 0.0319, 0.0628, 0.0703, 0.0668, 0.0575, 0.046, 0.0405, 0.3488, 0.3398, 0.2955, 0.2664,
-    0.2641, 0.2671, 0.2769, 0.2824, 0.089, 0.0262, 0.0444, 0.0628, 0.0811, 0.259, 0.2643, 0.2705,
-    0.2777, 0.2859,
+    0.010690, 0.338260, 0.339023, 0.129083, 0.126637, 0.346283, 0.345617, 0.345305, 0.345432,
+    0.345890, 0.345916, 0.345383, 0.345160, 0.345348, 0.345860, 0.345916, 0.183318, 0.445680,
+    0.445165, 0.445099, 0.016864, 0.016159, 0.010824, 0.006900, 0.004425, 0.031862, 0.062772,
+    0.070263, 0.066803, 0.057545, 0.045973, 0.040507, 0.348763, 0.339813, 0.295456, 0.266449,
+    0.264125, 0.267126, 0.276928, 0.282360, 0.088991, 0.026237, 0.044418, 0.062762, 0.081083,
+    0.259011, 0.264257, 0.270453, 0.277672, 0.285874,
 ];
 const ADVANCED_STEREO: u64 = 0x8053a61b40ad668d;
 const ADVANCED_STEREO_RMS: [f32; 50] = [
-    0.0135, 0.3602, 0.3614, 0.1513, 0.1482, 0.2593, 0.2549, 0.1784, 0.0117, 0.013, 0.0363, 0.0719,
-    0.0824, 0.0733, 0.0648, 0.0608, 0.0582, 0.4481, 0.4453, 0.4462, 0.0561, 0.043, 0.0231, 0.0128,
-    0.0069, 0.0493, 0.1045, 0.1346, 0.1444, 0.1442, 0.1341, 0.1261, 0.3623, 0.3359, 0.203, 0.1417,
-    0.135, 0.1472, 0.1582, 0.1671, 0.0547, 0.0333, 0.0557, 0.077, 0.0972, 0.2708, 0.2757, 0.2803,
-    0.2871, 0.2905,
+    0.013499, 0.360224, 0.361408, 0.151262, 0.148210, 0.259269, 0.254911, 0.178362, 0.011750,
+    0.013017, 0.036319, 0.071855, 0.082395, 0.073325, 0.064758, 0.060803, 0.058194, 0.448057,
+    0.445300, 0.446243, 0.056133, 0.043036, 0.023133, 0.012799, 0.006938, 0.049342, 0.104470,
+    0.134584, 0.144416, 0.144236, 0.134063, 0.126143, 0.362286, 0.335877, 0.202969, 0.141703,
+    0.134990, 0.147174, 0.158154, 0.167145, 0.054684, 0.033264, 0.055725, 0.076989, 0.097209,
+    0.270753, 0.275671, 0.280339, 0.287071, 0.290477,
 ];
 const ADVANCED_MONO: u64 = 0xc6f7f1bda7519753;
 const ADVANCED_MONO_RMS: [f32; 50] = [
-    0.0096, 0.3378, 0.3381, 0.1282, 0.1261, 0.1839, 0.1797, 0.1241, 0.0094, 0.0126, 0.0363, 0.0719,
-    0.0824, 0.0733, 0.0648, 0.0608, 0.0582, 0.4481, 0.4453, 0.4462, 0.0561, 0.043, 0.0231, 0.0128,
-    0.0069, 0.0493, 0.1045, 0.1346, 0.1444, 0.1442, 0.1338, 0.1238, 0.324, 0.2993, 0.1906, 0.1157,
-    0.0965, 0.1031, 0.1109, 0.1183, 0.0403, 0.0238, 0.0392, 0.0535, 0.0686, 0.2537, 0.2555, 0.2569,
-    0.2605, 0.262,
+    0.009645, 0.337777, 0.338079, 0.128181, 0.126135, 0.183934, 0.179688, 0.124092, 0.009364,
+    0.012644, 0.036319, 0.071855, 0.082395, 0.073325, 0.064758, 0.060803, 0.058194, 0.448057,
+    0.445300, 0.446243, 0.056133, 0.043036, 0.023133, 0.012799, 0.006938, 0.049342, 0.104470,
+    0.134584, 0.144416, 0.144236, 0.133762, 0.123800, 0.323979, 0.299324, 0.190592, 0.115663,
+    0.096544, 0.103071, 0.110915, 0.118348, 0.040309, 0.023774, 0.039182, 0.053532, 0.068552,
+    0.253676, 0.255513, 0.256911, 0.260529, 0.261973,
 ];
 const ADVANCED_MULAW: u64 = 0x4edc4b1cac4f6631;
 const ADVANCED_MULAW_RMS: [f32; 50] = [
-    0.0168, 0.361, 0.3632, 0.1536, 0.1491, 0.3467, 0.3459, 0.3455, 0.3455, 0.3459, 0.3459, 0.3454,
-    0.3452, 0.3453, 0.3459, 0.3459, 0.1833, 0.4456, 0.4452, 0.4453, 0.0255, 0.0239, 0.0155, 0.0096,
-    0.0059, 0.0418, 0.0853, 0.099, 0.0972, 0.086, 0.0703, 0.0629, 0.3563, 0.3287, 0.206, 0.1602,
-    0.1632, 0.1799, 0.1937, 0.2041, 0.0676, 0.0409, 0.0684, 0.095, 0.1197, 0.2794, 0.287, 0.2944,
-    0.3011, 0.3068,
+    0.016760, 0.361036, 0.363178, 0.153619, 0.149128, 0.346701, 0.345903, 0.345480, 0.345520,
+    0.345915, 0.345916, 0.345383, 0.345160, 0.345348, 0.345860, 0.345916, 0.183318, 0.445638,
+    0.445207, 0.445272, 0.025484, 0.023907, 0.015549, 0.009568, 0.005883, 0.041815, 0.085319,
+    0.099003, 0.097188, 0.085981, 0.070250, 0.062851, 0.356292, 0.328729, 0.206043, 0.160233,
+    0.163191, 0.179947, 0.193679, 0.204135, 0.067640, 0.040908, 0.068437, 0.094957, 0.119720,
+    0.279361, 0.287037, 0.294358, 0.301066, 0.306845,
 ];
