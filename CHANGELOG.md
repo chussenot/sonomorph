@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+### Changed
+
+- Internal only, nothing a program sees: the two mixers run one shared
+  state machine (`src/mix/engine.rs`) over each engine's own sources and
+  crossfade law. `Command`, `MixerConfig` and `pan_gains` are defined in
+  the private `mix` module and re-exported where they were
+  (`chip8::Command` and `advanced::Command` were and are the same type).
+  Their output is unchanged bit for bit: `tests/mixer_golden.rs` holds a
+  checksum of each mixer over a scripted session, taken before the move.
+- CI runs `scripts/check-contracts.sh`: `output` alone pulls in no C
+  compiler, and the chip8 engine's C files compile the way Electric
+  Pulse's Makefile compiles them.
+
 ### Added
 
 - The documentation gains an *Evolution* section: the audit of the crate
