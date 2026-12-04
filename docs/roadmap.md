@@ -94,6 +94,11 @@ independent, and none of it is needed to stay green.
 
 ### Megablast
 
+Done on 2026-12-04 ([chussenot/megablast#7](https://github.com/chussenot/megablast/pull/7)):
+the pin, then P7/P8, P11, P12 and P9 as separate commits, each behind
+its tests; a 300 s `audiocap` capture loops a theme across its seam in
+one studio at the same render load as before. P13 and P14 remain.
+
 1. `rev = "<0.2.0 commit>"` in both `[dependencies.sonomorph]` and
    `[build-dependencies.sonomorph]`; `cargo update -p sonomorph`.
 2. Nothing else is required: `render_score`, `fold_effect`, `LIBRARY`,
@@ -120,6 +125,23 @@ independent, and none of it is needed to stay green.
     - **P13, P14**: [the library design](library-design.md), once the
       looping studio has been adopted and the cost of a cue change measured
       again.
+
+### BRYX
+
+The engine's origin ([chussenot/bryx](https://github.com/chussenot/bryx))
+tracked the `advanced` branch at 3c2eaf0. The pin to 0.2.0 is
+[chussenot/bryx#43](https://github.com/chussenot/bryx/pull/43):
+
+1. `rev` to the 0.2.0 commit in both dependency tables; `cargo update -p
+   sonomorph`. Its `audio` feature is `sonomorph/output` and its build
+   script takes `render-advanced` and `render`: all three names are as
+   they were, and both soundtracks render unchanged.
+2. `rendered` in `src/audio/mod.rs` matches `Command` exhaustively to
+   retag a cue with its soundtrack, so it needs one arm for `Volume`,
+   passed through like `MusicLevel`. Nothing else.
+3. Then, optionally: `Output::open_or_silent` in place of `Audio::new`'s
+   wrapper (P10), `Sound::priority` for the stingers and `Logo` (P8),
+   `Score::inputs` for the render cache's key (P9).
 
 ### M Studio
 
