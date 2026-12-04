@@ -8,3 +8,10 @@ Cargo.lock.bak
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Everything pact or an agent writes under .pact/ is local runtime state,
+# EXCEPT the files below, which are history or graph and belong in git.
+.pact/*
+!.pact/events.jsonl
+!.pact/messages.jsonl
+!.pact/plan.json
