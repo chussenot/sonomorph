@@ -109,6 +109,17 @@ When an instrument is out of voices, the stolen voice fades over 5 ms.
 `Studio::open_live` opens the same rig with no end. Notes and parameters
 then come from outside, between blocks.
 
+`Studio::open_live_looping` keeps a `loop on` score's loop. The event
+list then holds one pass, and a ring of cursors replays it: one cursor
+per pass that still has events to fire (a note held past the loop's end
+is released by the pass that started it), sized at open from the
+longest-held note, so no pass is ever scheduled on the audio thread.
+The passes are the warm-up passes of the offline render, with the same
+seeds and round robins and the same block edges, so from the pass the
+render keeps on, the live loop's blocks are the render's, sample for
+sample (`tests/studio_live.rs`); the difference is that the effects
+never stop, so the seam needs no crossfade and no second studio.
+
 ```mermaid
 sequenceDiagram
     participant T as Any thread

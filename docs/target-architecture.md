@@ -87,7 +87,7 @@ What is new is marked. Everything else exists today and keeps its path.
 | Shared core | `Command`, `MixerConfig`, `pan_gains` defined in `chip8::mixer`; the state machine written twice | `src/mix/`: the definitions and one state machine generic over a sample source; both mixers instantiate it | one place to fix, no namespace lie; output unchanged by fingerprint |
 | Engine mixers | `chip8::Mixer<S>`, `advanced::Mixer<S>` | the same types, same methods, same output | consumers' code and sound unchanged |
 | Device | `device.rs`, private `Mix` and `Device` | `src/output.rs`, public: the `Mix` trait and `Device::open` on any implementation; both `Output`s unchanged on top | Megablast's own stream goes away; one limiter, one clock |
-| Live | `Studio::open_live` plays once | the same, plus an opt-in that loops | Megablast's seams without a second studio |
+| Live | `Studio::open_live` plays once | the same, plus `open_live_looping` | Megablast's seams without a second studio |
 | CLI | render only | plus `--measure` | the consumers' preview scripts |
 
 ## Directory structure

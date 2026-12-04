@@ -32,6 +32,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
   once), resolved as the render resolves them. A player gets the tempo
   without reading the text; a build keys a render cache on exactly the
   files a score depends on. In C: `sonomorph_score.h`.
+- `Studio::open_live_looping` and `open_live_looping_with`
+  (`render-advanced`): a live studio that keeps a `loop on` score's loop.
+  Every pass plays the score's notes again, with the same seeds and round
+  robins as the offline render's passes, and the effects run on across
+  the seam, so from the pass the render keeps on the live loop's blocks
+  are the render's, sample for sample. A program that loops a score live
+  no longer opens a second studio before every seam. `open_live` is
+  unchanged: a score's notes play once. In C: `st_studio_open_live_loop`.
 - `sonomorph::output` (`output` feature): the device layer, public. The
   `Mix` trait is what the device's callback runs (`apply` a command,
   `render` a buffer) and `Device::open` runs any implementation of it on

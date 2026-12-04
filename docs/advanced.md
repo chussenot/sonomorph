@@ -77,6 +77,9 @@ itself:
 A score opened with `Studio::open_live` is a rig: its instruments, buses
 and effects, waiting to be played. It needs no `length` and never ends.
 If it holds notes, they play once from the start, as a backing.
+`Studio::open_live_looping` is the same rig, but a `loop on` score plays
+its notes again every pass, with its effects running on across the seam:
+the backing is the rendered loop, played live and played over.
 
 ```rust
 use sonomorph::advanced::{live, LiveEvent, Param, Studio, Target, TargetKind};

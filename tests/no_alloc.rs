@@ -179,6 +179,32 @@ fn the_advanced_callback_path_never_touches_the_heap() {
     assert_eq!(calls, 0, "allocator calls on the callback's path");
 }
 
+#[cfg(feature = "render-advanced")]
+#[test]
+fn a_looping_live_studio_crosses_its_seam_without_touching_the_heap() {
+    // studio_seam: 4 s a pass, a chord at its end held across the seam.
+    let path = format!(
+        "{}/tests/studio_probes/studio_seam.score",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut studio = advanced::Studio::open_live_looping(path, Some(48_000)).unwrap();
+    assert!(studio.is_loop());
+    let pass = studio.length();
+    // Up to just before the first seam, then across it and the next.
+    while studio.position() + 1_024 < studio.lead_in() + pass {
+        studio.next_block().unwrap();
+    }
+    let studio = std::cell::RefCell::new(&mut studio);
+    let calls = calls_in(|| {
+        let mut studio = studio.borrow_mut();
+        let until = studio.position() + 2 * pass;
+        while studio.position() < until {
+            std::hint::black_box(studio.next_block().unwrap());
+        }
+    });
+    assert_eq!(calls, 0, "allocator calls across two seams");
+}
+
 #[test]
 fn the_counter_counts() {
     let calls = calls_in(|| drop(std::hint::black_box(vec![1u8; 64])));

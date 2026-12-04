@@ -919,3 +919,135 @@ fn how_long_a_block_takes() {
         at(1.0) / budget * 100.0
     );
 }
+
+/// Stereo frames `from..from + count` of what `studio` renders, in its
+/// own frame count ([`Studio::position`]).
+fn frames_at(studio: &mut Studio, from: usize, count: usize) -> Vec<(f32, f32)> {
+    let mut out = Vec::with_capacity(count);
+    while out.len() < count {
+        let at = studio.position();
+        let (left, right) = studio.next_block().expect("a live studio never ends");
+        for (k, (l, r)) in left.iter().zip(right).enumerate() {
+            if at + k >= from && out.len() < count {
+                out.push((*l, *r));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_looping_live_studio_plays_the_pass_the_render_keeps() {
+    // studio_seam: `loop on`, 4 s, a long-reverb chord at its end that
+    // rings into its start. The render warms up for a few passes and keeps
+    // the next one; the live loop gets there by playing those passes, the
+    // same events in the same blocks, so from that pass on the two agree
+    // sample for sample (but for the render's seam crossfade, its first
+    // 0.1 s).
+    let rendered = render_score(probe_path("studio_seam"), None).unwrap();
+    let reference = Studio::open(probe_path("studio_seam"), None).unwrap();
+    let mut live = Studio::open_live_looping(probe_path("studio_seam"), None).unwrap();
+    assert!(live.is_live());
+    assert!(live.is_loop());
+    let pass = live.length();
+    assert_eq!(pass, reference.length(), "one pass");
+    assert_eq!(pass, rendered.frame_count());
+    assert!(reference.lead_in() >= live.lead_in());
+    let warm_up = (reference.lead_in() - live.lead_in()) / pass;
+    assert!(warm_up >= 2, "the render warms up: {warm_up} passes");
+    let kept = live.lead_in() + warm_up * pass;
+    let got = frames_at(&mut live, kept, pass);
+    let seam = (RATE * 0.1) as usize + 1;
+    let mut worst = 0.0f32;
+    for (k, ((l, r), want)) in got.iter().zip(rendered.frames().chunks(2)).enumerate() {
+        if k < seam {
+            continue;
+        }
+        worst = worst.max((l - want[0]).abs()).max((r - want[1]).abs());
+    }
+    assert!(
+        worst <= 1e-6,
+        "the live loop's kept pass is the render's: worst {worst}"
+    );
+    // And it goes on: the next pass still plays.
+    let next = play(&mut live, 4.0);
+    assert!(
+        db(rms(&next[3 * 48_000..])) > -40.0,
+        "the chord plays again"
+    );
+}
+
+#[test]
+fn a_looping_live_studio_plays_its_notes_again_every_pass_and_is_still_played_over() {
+    let mut studio = Studio::open_live_looping(probe_path("studio_seam"), None).unwrap();
+    // The chord is at beats 6..7.5 of 8: the last quarter of every pass.
+    let chord = |pass: &[f64]| db(rms(&pass[pass.len() * 3 / 4..]));
+    let first = play(&mut studio, 4.0);
+    let second = play(&mut studio, 4.0);
+    let third = play(&mut studio, 4.0);
+    assert!(chord(&first) > -40.0, "pass 1: {}", chord(&first));
+    assert!(chord(&second) > -40.0, "pass 2: {}", chord(&second));
+    assert!(chord(&third) > -40.0, "pass 3: {}", chord(&third));
+    assert!(
+        (chord(&second) - chord(&third)).abs() < 1.0,
+        "the passes settle: {} vs {}",
+        chord(&second),
+        chord(&third)
+    );
+    // Its start is not silent any more: the chord's tail rings across the
+    // seam, where a once-only live studio would have started from nothing.
+    let seam_in = db(rms(&third[..4_800]));
+    let seam_out = db(rms(&second[second.len() - 4_800..]));
+    assert!(seam_in > -60.0, "the tail crosses the seam: {seam_in} dB");
+    assert!(
+        (seam_in - seam_out).abs() < 6.0,
+        "and flows: {seam_out} -> {seam_in} dB"
+    );
+    // Played over, like any live studio.
+    let pad = inst(&studio, "pad");
+    studio.note_on(pad, A4, 100).unwrap();
+    let played = play(&mut studio, 0.5);
+    assert!(db(rms(&played)) > -30.0, "the player's note sounds");
+    assert_eq!(studio.note_off(pad, A4), 1);
+    assert_eq!(
+        studio.set(Target::Instrument(pad), Param::Gain, -6.0),
+        Ok(())
+    );
+    assert!(studio.next_block().is_some(), "and it never ends");
+}
+
+#[test]
+fn without_loop_on_a_looping_live_studio_plays_once() {
+    // studio_tuning has no `loop on`: as open_live.
+    let piece = render_score(probe_path("studio_tuning"), None).unwrap();
+    let mut studio = Studio::open_live_looping(probe_path("studio_tuning"), None).unwrap();
+    assert!(!studio.is_loop());
+    let backing = play(&mut studio, 1.0);
+    assert!(
+        db(rms(&backing[24_000..])) > -40.0,
+        "the score's violin plays"
+    );
+    // Twice the piece's length on: silence, where a loop would play again.
+    play(&mut studio, 9.0);
+    assert!(studio.position() >= 2 * piece.frame_count());
+    assert_eq!(rms(&play(&mut studio, 0.1)), 0.0, "and does not play again");
+}
+
+#[test]
+fn a_looping_live_score_needs_its_length() {
+    let dir = std::env::temp_dir().join(format!("sonomorph-loop-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("endless.score");
+    std::fs::write(
+        &path,
+        "score 1\ntempo 0 120\nloop on\ninst sine synth wave=sine\nnote 0 1 sine A4 100\n",
+    )
+    .unwrap();
+    let err = Studio::open_live_looping(&path, None)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("length"), "{err}");
+    // The same score plays once in a live studio that does not loop.
+    assert!(Studio::open_live(&path, None).is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

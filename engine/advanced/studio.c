@@ -872,6 +872,17 @@ struct StStudio {
      * milliseconds, so a turned knob does not step. */
     int live;
     uint32_t live_notes;   /* how many live notes so far: their seeds */
+    /* SONOMORPH: a live studio that loops (st_studio_open_live_loop). `ev`
+     * holds one pass of events, played again every pass_frames. A pass's
+     * events can outlast it (a note held past the loop's end is released
+     * in the next pass, or later), so a ring of cursors follows the passes
+     * that still have events to fire: slot s is at ev[ring_cur[s]] of pass
+     * ring_pass[s], and once a pass is spent its slot takes the pass
+     * ring_n further on. ring_n is 0 on every other studio. */
+    int ring_n;
+    int *ring_cur;
+    long *ring_pass;
+    long pass_frames;
     /* SONOMORPH: parsed and not opened (sonomorph_score_parse): the score
      * is read, nothing is built, and st_studio_block renders nothing. */
     int parsed_only;
@@ -1008,9 +1019,14 @@ void st_studio_close(StStudio *st)
     if (!st) return;
     if (st->have_lim) st_limiter_free(&st->lim);
     free(st->ev);
+    free(st->ring_cur);
+    free(st->ring_pass);
     free_score(&st->s);
     free(st);
 }
+
+/* studio_open's `live`. */
+enum { OPEN_RENDER = 0, OPEN_LIVE = 1, OPEN_LIVE_LOOP = 2 };
 
 static StStudio *studio_open(const char *path, int rate, const char *library, int live,
                              char *err, size_t errlen)
@@ -1032,9 +1048,13 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
     if (!sp->ntempo) { sp->tempo_beat[0] = 0; sp->tempo_bpm[0] = 120; sp->ntempo = 1; }
     sort_tempo(sp);
     /* SONOMORPH: played live, a score has no end and does not loop; what
-     * notes it holds play once, from the start, under the player's. */
-    st->live = live;
-    if (live) { sp->loop = 0; if (sp->length < 0) sp->length = 0; }
+     * notes it holds play once, from the start, under the player's. Opened
+     * to loop (OPEN_LIVE_LOOP), a `loop on` score plays them again every
+     * pass instead, and needs its length for that. */
+    st->live = live != OPEN_RENDER;
+    if (live == OPEN_LIVE_LOOP && sp->loop) {
+        if (sp->length <= 0) { fail(sp, path, 0, "missing length (a looping live score needs one)", NULL); goto fail; }
+    } else if (live) { sp->loop = 0; if (sp->length < 0) sp->length = 0; }
     else if (sp->length <= 0) { fail(sp, path, 0, "missing length", NULL); goto fail; }
     const float R = (float)sp->rate;
     st->R = R;
@@ -1104,7 +1124,7 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
     double len_secs = beat_secs(sp, sp->length);
     long pass_frames = (long)llround(len_secs * R);
     int passes = 1;
-    if (sp->loop) {
+    if (sp->loop && !live) {
         double warm = ceil(LOOP_WARMUP_SECS / (len_secs > 0.0 ? len_secs : 1.0));
         passes = 1 + (warm < 1.0 ? 1 : warm > 64.0 ? 64 : (int)warm);
     }
@@ -1116,7 +1136,7 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
      * periodic (a reverb's free-running modulation never repeats in step
      * with the loop). */
     long overlap = 0;
-    if (sp->loop) {
+    if (sp->loop && !live) {
         overlap = (long)llround(LOOP_SEAM_SECS * R);
         if (overlap > pass_frames / 4) overlap = pass_frames / 4;
     }
@@ -1151,7 +1171,23 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
             st->samp0[i] = sp->inst[i].samp;
         }
         total = LONG_MAX;
-        keep_frames = total - keep_from;
+        keep_frames = sp->loop ? pass_frames : total - keep_from;
+    }
+    if (live && sp->loop && nev > 0) {
+        /* One pass of events, replayed: the ring needs a slot for every
+         * pass still firing when a pass starts, which is how many passes
+         * the longest-held note spans, plus the pass itself. */
+        if (pass_frames < 1) { fail(sp, path, 0, "length too short to loop", NULL); goto fail; }
+        long last = 0;
+        for (int i = 0; i < nev; i++) if (ev[i].frame > last) last = ev[i].frame;
+        long slots = last / pass_frames + 1;
+        if (slots > INT_MAX / 2) { fail(sp, path, 0, "a note held too long for a loop", NULL); goto fail; }
+        st->ring_n = (int)slots;
+        st->ring_cur = calloc((size_t)slots, sizeof *st->ring_cur);
+        st->ring_pass = calloc((size_t)slots, sizeof *st->ring_pass);
+        if (!st->ring_cur || !st->ring_pass) { fail(sp, path, 0, "out of memory", NULL); goto fail; }
+        for (long s = 0; s < slots; s++) st->ring_pass[s] = s;
+        st->pass_frames = pass_frames;
     }
     st->nev = nev;
     st->len_secs = len_secs;
@@ -1170,12 +1206,17 @@ fail:
 
 StStudio *st_studio_open(const char *path, int rate, const char *library, char *err, size_t errlen)
 {
-    return studio_open(path, rate, library, 0, err, errlen);
+    return studio_open(path, rate, library, OPEN_RENDER, err, errlen);
 }
 
 StStudio *st_studio_open_live(const char *path, int rate, const char *library, char *err, size_t errlen)
 {
-    return studio_open(path, rate, library, 1, err, errlen);
+    return studio_open(path, rate, library, OPEN_LIVE, err, errlen);
+}
+
+StStudio *st_studio_open_live_loop(const char *path, int rate, const char *library, char *err, size_t errlen)
+{
+    return studio_open(path, rate, library, OPEN_LIVE_LOOP, err, errlen);
 }
 
 int st_studio_count(const StStudio *st, int target)
@@ -1286,6 +1327,53 @@ long st_studio_position(const StStudio *st) { return st->pos; }
 long st_studio_lead_in(const StStudio *st) { return st->keep_from; }
 long st_studio_length(const StStudio *st) { return st->keep_frames; }
 
+/* A note-on or note-off of pass `pass`, now. */
+static void fire_event(StStudio *st, const Event *e, int pass)
+{
+    Score *const sp = &st->s;
+    const Note *n = &sp->notes[e->note];
+    Inst *in = &sp->inst[n->inst];
+    if (!e->on) {
+        for (int v = 0; v < MAX_VOICES; v++) {
+            Voice *vc = &st->voices[v];
+            if (!vc->active || vc->released || vc->live || vc->note != e->note || vc->pass != pass) continue;
+            vc->released = 1;
+            if (in->kind == KIND_SYNTH) st_synth_release(&vc->syn);
+            else st_sampler_release(&vc->smp);
+        }
+        return;
+    }
+    /* the same seed in every pass */
+    voice_on(st, n->inst, n->pitch, n->vel, n->rr, mix_seed(sp->seed, (uint32_t)e->note), e->note, pass, 0);
+}
+
+/* SONOMORPH: the ring's slot whose event is due first, in cmp_event's
+ * order across passes (frame, offs before ons, the earlier pass, the
+ * earlier note); *frame is that event's absolute frame. Only on a studio
+ * with ring_n > 0. */
+static int ring_first(const StStudio *st, long *frame)
+{
+    int best = 0;
+    long best_frame = 0;
+    const Event *be = NULL;
+    for (int s = 0; s < st->ring_n; s++) {
+        const Event *e = &st->ev[st->ring_cur[s]];
+        long f = e->frame + st->ring_pass[s] * st->pass_frames;
+        int earlier;
+        if (!be) earlier = 1;
+        else if (f != best_frame) earlier = f < best_frame;
+        else if (e->on != be->on) earlier = e->on < be->on;
+        else if (st->ring_pass[s] != st->ring_pass[best]) earlier = st->ring_pass[s] < st->ring_pass[best];
+        else earlier = e->note < be->note;
+        if (!earlier) continue;
+        best = s;
+        best_frame = f;
+        be = e;
+    }
+    *frame = best_frame;
+    return best;
+}
+
 int st_studio_block(StStudio *st, const float **left, const float **right)
 {
     if (st->parsed_only) return 0;
@@ -1313,25 +1401,26 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
     if (pos >= total) return 0;
 
     /* Events due now. */
-    while (ei < nev && ev[ei].frame <= pos) {
-        const Event *e = &ev[ei++];
-        const Note *n = &sp->notes[e->note];
-        Inst *in = &sp->inst[n->inst];
-        if (!e->on) {
-            for (int v = 0; v < MAX_VOICES; v++) {
-                Voice *vc = &voices[v];
-                if (!vc->active || vc->released || vc->live || vc->note != e->note || vc->pass != e->pass) continue;
-                vc->released = 1;
-                if (in->kind == KIND_SYNTH) st_synth_release(&vc->syn);
-                else st_sampler_release(&vc->smp);
+    long next;
+    if (st->ring_n) {
+        /* SONOMORPH: a looping live studio replays the one pass of events
+         * it holds; the ring says which pass each cursor is in. */
+        for (;;) {
+            int s = ring_first(st, &next);
+            if (next > pos) break;
+            fire_event(st, &ev[st->ring_cur[s]], (int)st->ring_pass[s]);
+            if (++st->ring_cur[s] == nev) {
+                st->ring_cur[s] = 0;
+                st->ring_pass[s] += st->ring_n;
             }
-            continue;
         }
-        /* the same seed in every pass */
-        voice_on(st, n->inst, n->pitch, n->vel, n->rr, mix_seed(sp->seed, (uint32_t)e->note), e->note, e->pass, 0);
+    } else {
+        while (ei < nev && ev[ei].frame <= pos) {
+            const Event *e = &ev[ei++];
+            fire_event(st, e, e->pass);
+        }
+        next = ei < nev ? ev[ei].frame : total;
     }
-
-    long next = ei < nev ? ev[ei].frame : total;
     int n = (int)((next - pos) < ST_BLOCK ? (next - pos) : ST_BLOCK);
     if (n <= 0) n = 1;
     if (pos + n > total) n = (int)(total - pos);

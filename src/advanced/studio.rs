@@ -36,6 +36,13 @@ mod ffi {
             err: *mut c_char,
             errlen: usize,
         ) -> *mut StStudio;
+        pub fn st_studio_open_live_loop(
+            path: *const c_char,
+            rate: c_int,
+            library: *const c_char,
+            err: *mut c_char,
+            errlen: usize,
+        ) -> *mut StStudio;
         pub fn st_studio_close(st: *mut StStudio);
         pub fn st_studio_count(st: *const StStudio, target: c_int) -> c_int;
         pub fn st_studio_name(st: *const StStudio, target: c_int, index: c_int) -> *const c_char;
@@ -272,6 +279,18 @@ pub struct Studio {
     live: bool,
 }
 
+/// How a studio is opened.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Open {
+    /// To render: `st_studio_open`.
+    Render,
+    /// To be played, its notes once: `st_studio_open_live`.
+    Live,
+    /// To be played, a `loop on` score's notes every pass:
+    /// `st_studio_open_live_loop`.
+    LiveLooping,
+}
+
 // SAFETY: the studio's state is one heap block with no thread affinity and
 // no shared statics (`engine/advanced/PROVENANCE.md`, "Reentrant"); moving
 // it to another thread, such as an audio callback's, is sound. It is not
@@ -300,7 +319,7 @@ impl Studio {
         rate: Option<u32>,
         library: Option<&Path>,
     ) -> Result<Self, RenderError> {
-        Self::open_as(path, rate, library, false)
+        Self::open_as(path, rate, library, Open::Render)
     }
 
     /// Opens the score at `path` to be played: its instruments, buses and
@@ -310,7 +329,8 @@ impl Studio {
     /// A live studio needs no `length`, never ends
     /// ([`next_block`](Self::next_block) is always `Some`) and does not
     /// loop. The notes the score holds, if any, play once from the start,
-    /// under the player's.
+    /// under the player's; [`open_live_looping`](Self::open_live_looping)
+    /// plays a `loop on` score's again every pass.
     ///
     /// ```no_run
     /// use sonomorph::advanced::{Param, Studio, Target, TargetKind};
@@ -331,7 +351,7 @@ impl Studio {
     /// As [`render_score`](super::render_score), but for a missing
     /// `length`.
     pub fn open_live(path: impl AsRef<Path>, rate: Option<u32>) -> Result<Self, RenderError> {
-        Self::open_as(path, rate, Some(Path::new(LIBRARY)), true)
+        Self::open_as(path, rate, Some(Path::new(LIBRARY)), Open::Live)
     }
 
     /// As [`open_live`](Self::open_live), with `library` the directory
@@ -345,14 +365,55 @@ impl Studio {
         rate: Option<u32>,
         library: Option<&Path>,
     ) -> Result<Self, RenderError> {
-        Self::open_as(path, rate, library, true)
+        Self::open_as(path, rate, library, Open::Live)
+    }
+
+    /// As [`open_live`](Self::open_live), but a `loop on` score repeats
+    /// without end: every pass plays its notes again, with the same seeds
+    /// and round robins as the passes of
+    /// [`render_score`](super::render_score), and the effects run on
+    /// across the seam, so a reverb's tail or an echo lands in the next
+    /// pass exactly as it does in the rendered loop. From the pass the
+    /// render keeps on, the blocks are the render's, sample for sample.
+    ///
+    /// Such a score needs its `length`: [`length`](Self::length) is one
+    /// pass, [`is_loop`](Self::is_loop) is `true`, and the passes start
+    /// [`lead_in`](Self::lead_in) frames in, one `length` apart. The
+    /// player's own notes and [`set`](Self::set) work as in any live
+    /// studio. A score without `loop on` plays as
+    /// [`open_live`](Self::open_live)'s: once, from the start.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_live`](Self::open_live), and a `loop on` score without a
+    /// `length` is refused.
+    pub fn open_live_looping(
+        path: impl AsRef<Path>,
+        rate: Option<u32>,
+    ) -> Result<Self, RenderError> {
+        Self::open_as(path, rate, Some(Path::new(LIBRARY)), Open::LiveLooping)
+    }
+
+    /// As [`open_live_looping`](Self::open_live_looping), with `library`
+    /// the directory `@library/` paths resolve against (`None`: no
+    /// library).
+    ///
+    /// # Errors
+    ///
+    /// As [`open_live_looping`](Self::open_live_looping).
+    pub fn open_live_looping_with(
+        path: impl AsRef<Path>,
+        rate: Option<u32>,
+        library: Option<&Path>,
+    ) -> Result<Self, RenderError> {
+        Self::open_as(path, rate, library, Open::LiveLooping)
     }
 
     fn open_as(
         path: impl AsRef<Path>,
         rate: Option<u32>,
         library: Option<&Path>,
-        live: bool,
+        how: Open,
     ) -> Result<Self, RenderError> {
         let path = path.as_ref();
         let rate = match rate {
@@ -372,11 +433,12 @@ impl Studio {
         let mut err = [0 as c_char; 512];
         // SAFETY: every pointer is valid for the call; `err` is a buffer of
         // the length given.
-        let open = if live {
-            ffi::st_studio_open_live
-        } else {
-            ffi::st_studio_open
+        let open = match how {
+            Open::Render => ffi::st_studio_open,
+            Open::Live => ffi::st_studio_open_live,
+            Open::LiveLooping => ffi::st_studio_open_live_loop,
         };
+        let live = how != Open::Render;
         let raw = unsafe {
             open(
                 c_path.as_ptr(),
@@ -547,7 +609,8 @@ impl Studio {
         self.live
     }
 
-    /// Whether the score is a loop (`loop on`).
+    /// Whether the score is a loop (`loop on`). A live studio loops only
+    /// when opened with [`open_live_looping`](Self::open_live_looping).
     pub fn is_loop(&self) -> bool {
         unsafe { ffi::st_studio_is_loop(self.raw.as_ptr()) != 0 }
     }
@@ -572,7 +635,8 @@ impl Studio {
     /// The frames of the piece and its tail, or of one pass of a loop:
     /// what [`render_score`](super::render_score) keeps, from
     /// [`lead_in`](Self::lead_in) on. A loop renders a little more after
-    /// them, for its seam.
+    /// them, for its seam. A live studio that does not loop has no end,
+    /// and answers with all the frames it will ever render.
     pub fn length(&self) -> usize {
         frames(unsafe { ffi::st_studio_length(self.raw.as_ptr()) })
     }

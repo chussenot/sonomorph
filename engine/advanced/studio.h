@@ -248,6 +248,16 @@ enum {
  * On a studio opened with st_studio_open they do nothing and return -1. */
 StStudio *st_studio_open_live(const char *path, int rate, const char *library, char *err, size_t errlen);
 
+/* SONOMORPH: as st_studio_open_live, but a `loop on` score repeats without
+ * end: every pass plays its notes again (the same seeds and round robins,
+ * as st_render_score's passes do), and the effects run on across the
+ * seam, so a reverb's tail or an echo lands in the next pass exactly as it
+ * does in the rendered loop. It needs `length` then; st_studio_length is
+ * one pass, and the passes start st_studio_lead_in frames in, one
+ * st_studio_length apart. A score without `loop on` plays as
+ * st_studio_open_live's. */
+StStudio *st_studio_open_live_loop(const char *path, int rate, const char *library, char *err, size_t errlen);
+
 /* The instruments, buses and aux returns, by name. */
 int st_studio_count(const StStudio *st, int target);
 const char *st_studio_name(const StStudio *st, int target, int index);

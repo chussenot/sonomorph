@@ -74,6 +74,14 @@ as BRYX rendered it, within 0.1%.
   offset to every beat and every pitch the included file writes, through
   nested includes. Without those keys both offsets are zero and a score
   parses exactly as it did: `tests/studio_render.rs` passes unchanged.
+- **A live studio that loops.** `st_studio_open_live_loop` keeps a
+  `loop on` score's loop where `st_studio_open_live` clears it. The event
+  list holds one pass, and `st_studio_block` replays it through a ring of
+  per-pass cursors (`ring_first`, sized at open from the longest-held
+  note) in `cmp_event`'s order, so the passes are the render's warm-up
+  passes exactly, with the effects running on across the seam. The event
+  firing moved into `fire_event`, called by both paths unchanged; the
+  render goldens hold.
 - **Parsed and not opened.** `sono_score_parse` runs the parser and the
   defaults `studio_open` applies before it builds anything (the tempo,
   the `main` bus), and stops: no sample is decoded, no effect built, no
