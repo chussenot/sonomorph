@@ -15,3 +15,5 @@ Cargo.lock.bak
 !.pact/events.jsonl
 !.pact/messages.jsonl
 !.pact/plan.json
+# bd's per-machine import stamp (the export's size and mtime), not shared state
+.beads/.auto-import-issues.jsonl
