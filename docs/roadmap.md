@@ -19,7 +19,7 @@ green; nothing merges on red.
 | 2. Proposal | `sono-bli` | [Formats](formats.md), [Target architecture](target-architecture.md), this page | docs | done |
 | 3. Low-risk refactoring | `sono-sx1` | mixer goldens; `Command`/`MixerConfig` into `src/mix`; one mixer state machine; CI guards | small PRs, each green on the goldens | next |
 | 4. Formats | `sono-pdd` | `advanced::score`, the read-only `.score` view; `sonomorph-render --measure` | additive PRs | after 3 |
-| 5. Modularisation and live | `sono-0ia` | public `Mix` + `open_mix`; opt-in looping live studio; `open_or_silent`; `Command::Volume`, `Sound::priority`; the library/packed-rig design | additive PRs; one design review | after 3 |
+| 5. Modularisation and live | `sono-0ia` | public `Mix` + `Device`; opt-in looping live studio; `open_or_silent`; `Command::Volume`, `Sound::priority`; the library/packed-rig design | additive PRs; one design review | after 3 |
 | 6. Consumer validation | `sono-hm8` | `scripts/check-consumers.sh`; each consumer built and tested against HEAD, read-only; migration instructions | a script, a manual workflow, this page | with 3 to 5 |
 | 7. Stabilisation | `sono-1st` | CHANGELOG, docs, the 0.2.0 bump | one PR | last |
 
@@ -39,7 +39,7 @@ green; nothing merges on red.
 |---|---|---|
 | `sono-pdd.1` | `advanced::score::Score::open(path)`: title, rate, loop, length, tempo map (`bpm_at`, `seconds_at`), instruments with kinds and maps, buses, auxes, every input read (`inputs`); `sonomorph_score.h` with a size test, `tests/score_view.rs` | M Studio (tempo), Megablast (cache key) |
 | `sono-pdd.3` | `sonomorph-render --measure`: frames, peak and RMS dBFS, full-scale samples, audible length, loop flag, seam jump and level step, RMS per quarter second; `tests/render_cli.rs` | Megablast, Polyfall previews |
-| `sono-0ia.1` | `output::Mix` (public) and `Output::open_mix(impl Mix)` on both engines | Megablast (one stream, one limiter) |
+| `sono-0ia.1` | `output::Mix` (public) and `output::Device::open(impl Mix)`; both `Output`s unchanged on top; `tests/output.rs` | Megablast (one stream, one limiter) |
 | `sono-0ia.2` | `Studio::open_live_with(.., looping)` or a named constructor; default unchanged | Megablast (seams) |
 | `sono-0ia.3` | `Output::open_or_silent()` on both engines | every consumer that owns a device |
 | `sono-0ia.5` | `Command::Volume(f32)` before the limiter; `Sound::priority()` with a default that keeps today's stealing | Megablast |
@@ -86,7 +86,7 @@ Written in full once Phase 6 has run against the finished 0.2.0
    `Target`, `TargetKind`, `BLOCK_FRAMES`, `QoaStream` and `mulaw::encode`
    are unchanged.
 3. Then, each on its own: replace the `device` module in `src/audio/mod.rs`
-   with `advanced::Output::open_mix(Band)` (one stream, the mixer's own
+   with `output::Device::open(Band::new)` (one stream, the mixer's own
    limiter over the live passes); replace the pass-per-seam with the looping
    live studio; replace the `.inc` hash with `advanced::score` inputs.
 

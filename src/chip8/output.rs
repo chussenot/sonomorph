@@ -1,6 +1,6 @@
 //! The chip8 mixer on the default audio device (`output` feature).
 
-use crate::device::{Device, Mix, OutputError};
+use crate::output::{Device, Mix, OutputError};
 
 use super::mixer::{Command, Mixer, MixerConfig, Sound};
 

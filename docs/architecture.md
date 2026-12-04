@@ -23,7 +23,7 @@ flowchart TB
         mixA["advanced::Mixer, qoa, fold_effect"]
         mix["mix (private)<br/>Command, MixerConfig,<br/>the state machine"]
     end
-    dev["device.rs<br/>one cpal output stream"]
+    dev["output.rs<br/>one cpal output stream,<br/>pub trait Mix"]
 
     chip8c --> render8
     studioc --> renderA
@@ -56,7 +56,7 @@ flowchart TB
 | `src/chip8/` | chip8's wrappers, mu-law codec, mixer and output |
 | `src/advanced/` | The studio's wrappers, the `.score` view, QOA decoder, mixer, live player and outputs |
 | `src/mix/` | What both mixers share: the commands, the configuration, the pan law, and the state machine they run (private; see [The mixers](#the-mixers)) |
-| `src/device.rs` | The audio device both engines share |
+| `src/output.rs` | The audio device both engines share: `Device`, and the public `Mix` trait a program's own mix implements |
 | `scripts/check-contracts.sh` | The checks CI runs for what consumers rely on: `output` links no C compiler; the chip8 C tree compiles as Electric Pulse's Makefile compiles it |
 | `src/bin/sonomorph-render.rs` | The command-line renderer |
 | `tests/` | Integration tests, and `tests/probes/`: one small score per engine feature |
@@ -73,7 +73,7 @@ gated on the feature that needs it.
 | `jam` | adds `audio_jam.c` | `chip8::jam` |
 | `midi` | adds `midi_export.c` | `chip8::midi` |
 | `render-advanced` | `libsonomorph_studio.a` from `engine/advanced/` | `advanced::{render, score, studio, live}` |
-| `output` | nothing (links `cpal`) | `device`, `chip8::output`, `advanced::output` |
+| `output` | nothing (links `cpal`) | `output`, `chip8::output`, `advanced::output` |
 | `render-advanced` + `output` | both of the above | `advanced::live_output` |
 
 Both libraries are built as ISO C99 with `_DEFAULT_SOURCE` and
@@ -141,14 +141,15 @@ passes it. The checksums are never updated to make the test pass.
 
 ## The audio device
 
-`src/device.rs` is the only code that touches `cpal`. It opens the default
-output device and runs anything that implements its `Mix` trait:
+`src/output.rs` is the only code that touches `cpal`. It opens the default
+output device and runs anything that implements its public `Mix` trait:
 
 | `Mix` implementor | Commands arrive by |
 |---|---|
 | `chip8::Mixer` | the device's channel, drained once a buffer |
 | `advanced::Mixer` | the same |
 | `advanced::LivePlayer` | its own bounded queue, drained before each block of 32 frames |
+| a program's own (`output::Device::open`) | the device's channel, with the program's own command type |
 
 Opening goes in this order:
 
@@ -171,7 +172,7 @@ expected to carry on silent.
 | Thread | Owns | May block |
 |---|---|---|
 | Build script (any number) | Each render's own heap state | Yes |
-| Program | The `Output` handle, a `Sender` of commands | Yes; `send` itself does not |
+| Program | The `Output` or `Device` handle, a `Sender` of commands | Yes; `send` itself does not |
 | Audio callback | The mixer, or the `LivePlayer` and its `Studio` | Never |
 
 The program never shares memory with the callback. Commands move over a

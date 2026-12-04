@@ -32,6 +32,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
   once), resolved as the render resolves them. A player gets the tempo
   without reading the text; a build keys a render cache on exactly the
   files a score depends on. In C: `sonomorph_score.h`.
+- `sonomorph::output` (`output` feature): the device layer, public. The
+  `Mix` trait is what the device's callback runs (`apply` a command,
+  `render` a buffer) and `Device::open` runs any implementation of it on
+  the default output device, with the program's own command type. A
+  program that mixes a studio under the effects mixer in one callback
+  implements `Mix` once instead of carrying a `cpal` stream of its own.
+  `chip8::Output`, `advanced::Output` and `advanced::LiveOutput` are
+  unchanged, and are now this on top; `OutputError` is the same type at
+  its old paths.
 - `sonomorph-render --measure <in> [<out>] [rate]` prints, one `key
   value` a line, what a preview script computes from the written file:
   frames, rate, length, sample peak and integrated RMS in dBFS, samples at

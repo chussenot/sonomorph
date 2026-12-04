@@ -38,9 +38,9 @@ mod stream;
 #[cfg(feature = "render-advanced")]
 mod studio;
 
-#[cfg(feature = "output")]
-pub use crate::device::OutputError;
 pub use crate::mix::{Command, MixerConfig};
+#[cfg(feature = "output")]
+pub use crate::output::OutputError;
 pub use effect::fold_effect;
 #[cfg(feature = "render-advanced")]
 pub use live::{live, LiveControl, LiveEvent, LivePlayer, LiveTap, QueueFull};

@@ -58,7 +58,7 @@ flowchart TB
     subgraph out["output feature"]
         mixt["output::Mix (public, new)"]
         devc["Device: one cpal stream"]
-        outs["chip8::Output, advanced::Output,<br/>advanced::LiveOutput, open_mix (new)"]
+        outs["chip8::Output, advanced::Output,<br/>advanced::LiveOutput, output::Device (new)"]
     end
     cli["sonomorph-render"]
 
@@ -86,7 +86,7 @@ What is new is marked. Everything else exists today and keeps its path.
 | Wrappers | `chip8::{render, song, jam, midi}`, `advanced::{render, studio, live}` | the same, plus `advanced::score` | same |
 | Shared core | `Command`, `MixerConfig`, `pan_gains` defined in `chip8::mixer`; the state machine written twice | `src/mix/`: the definitions and one state machine generic over a sample source; both mixers instantiate it | one place to fix, no namespace lie; output unchanged by fingerprint |
 | Engine mixers | `chip8::Mixer<S>`, `advanced::Mixer<S>` | the same types, same methods, same output | consumers' code and sound unchanged |
-| Device | `device.rs`, private `Mix` and `Device` | `src/output/`: a public `Mix` trait, `Device` still private, `Output::open_mix` on both engines | Megablast's own stream goes away; one limiter, one clock |
+| Device | `device.rs`, private `Mix` and `Device` | `src/output.rs`, public: the `Mix` trait and `Device::open` on any implementation; both `Output`s unchanged on top | Megablast's own stream goes away; one limiter, one clock |
 | Live | `Studio::open_live` plays once | the same, plus an opt-in that loops | Megablast's seams without a second studio |
 | CLI | render only | plus `--measure` | the consumers' preview scripts |
 
@@ -109,19 +109,18 @@ sonomorph/
 │   ├── mix/                    NEW, crate-private
 │   │   ├── mod.rs              Command, MixerConfig, pan_gains (moved, not changed)
 │   │   └── engine.rs           the voice/loop/duck/hold state machine, generic over a Source
-│   ├── output/                 RENAMED from device.rs (feature output)
-│   │   ├── mod.rs              pub trait Mix; OutputError; pub(crate) Device
+│   ├── output.rs               RENAMED from device.rs (feature output): pub trait Mix, pub Device, OutputError
 │   │   └── (nothing else)
 │   ├── chip8/
 │   │   ├── mod.rs              pub use crate::mix::{Command, MixerConfig, pan_gains}; the rest as today
 │   │   ├── mixer.rs            Mixer<S> over mix::engine with a mu-law source
-│   │   ├── output.rs           Output<S>, + open_mix
+│   │   ├── output.rs           Output<S>, unchanged
 │   │   └── mulaw.rs, render.rs, song.rs, jam.rs, midi.rs   unchanged
 │   ├── advanced/
 │   │   ├── mod.rs              pub use crate::mix::{Command, MixerConfig}; + pub mod score
 │   │   ├── mixer.rs            Mixer<S> over mix::engine with mu-law and QOA sources
 │   │   ├── score.rs            NEW: the read-only view (render-advanced)
-│   │   ├── output.rs           Output<S>, + open_mix
+│   │   ├── output.rs           Output<S>, unchanged
 │   │   └── qoa.rs, stream.rs, effect.rs, render.rs, studio.rs, live.rs, live_output.rs   unchanged
 │   └── bin/sonomorph-render.rs + --measure
 ├── tests/
@@ -153,7 +152,7 @@ both keep the old one:
 | `render` | yes | none |
 | `render-advanced` | yes | gates `advanced::score` |
 | `jam`, `midi` | yes | none |
-| `output` | yes | also exposes `output::Mix` and `open_mix`; `LiveOutput` as today |
+| `output` | yes | also exposes `output::{Mix, Device}`; `LiveOutput` as today |
 | `default = []` | yes | none |
 
 No feature is added. The candidates were weighed and refused:
@@ -216,7 +215,7 @@ known now:
 | Consumer | Bumps | Must change | May adopt |
 |---|---|---|---|
 | Electric Pulse | `vendor/sonomorph` to the 0.2.0 tag | nothing: `chip8` is unchanged in what it uses, the seven C files are identical | nothing it needs |
-| Megablast | `rev` to 0.2.0 | nothing | `Output::open_mix` (drop its own stream and the `atanh` trick), the looping live studio (drop the second studio per seam), `advanced::score` inputs (an exact cache key), `open_or_silent` |
+| Megablast | `rev` to 0.2.0 | nothing | `output::Device::open` on its `Band` (drop its own stream), the looping live studio (drop the second studio per seam), `advanced::score` inputs (an exact cache key), `open_or_silent` |
 | M Studio | `SONOMORPH_REV` to 0.2.0, and a pin for the live engine | nothing | the tempo map from `advanced::score` |
 | Polyfall | nothing (the CLI's behaviour is unchanged) | nothing | `--measure` in `tools/sound` |
 
@@ -243,7 +242,7 @@ known now:
 | D2 | The engines stay separate | different DSP, different goldens, one has an upstream | never for uniformity's sake |
 | D3 | No shared musical model | lossy or union-of-everything; no consumer needs it | a consumer needs a conversion or a Rust composition API |
 | D4 | One mixer state machine under `src/mix`, private | the duplication is the largest debt; privacy keeps the public types as they are | — |
-| D5 | A public `Mix` and `open_mix` in a public `output` module | Megablast reimplements the device layer today | — |
+| D5 | A public `Mix` and `Device` in a public `output` module | Megablast reimplements the device layer today | — |
 | D6 | The looping live studio is opt-in | the current behaviour is relied on by Megablast's seams | — |
 | D7 | Distribution by git, path and submodule | 27 MB of samples; `LIBRARY` is a path | a packed library exists (`sono-0ia.4`) |
 | D8 | 0.2.0, additive, same MSRV | the consumers bump a line each | — |

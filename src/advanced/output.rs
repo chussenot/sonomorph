@@ -1,7 +1,7 @@
 //! The advanced mixer on the default audio device (`output` feature).
 
 use crate::chip8::{Command, MixerConfig};
-use crate::device::{Device, Mix, OutputError};
+use crate::output::{Device, Mix, OutputError};
 
 use super::mixer::{Mixer, Sound};
 

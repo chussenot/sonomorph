@@ -26,7 +26,7 @@
 //! |---|---|---|
 //! | `render` | [`chip8::render_file`], the C engine | a C compiler |
 //! | `render-advanced` | `advanced::render_score`, the studio | a C compiler |
-//! | `output` | [`chip8::Output`], the mixer on an audio device | ALSA headers on Linux |
+//! | `output` | [`chip8::Output`], the mixer on an audio device; [`output::Mix`], a program's own | ALSA headers on Linux |
 //!
 //! The mixer ([`chip8::Mixer`]) and the codec ([`chip8::mulaw`]) are pure
 //! Rust and always available. See `docs/getting-started.md` for a build
@@ -36,6 +36,6 @@
 
 pub mod advanced;
 pub mod chip8;
-#[cfg(feature = "output")]
-mod device;
 mod mix;
+#[cfg(feature = "output")]
+pub mod output;
