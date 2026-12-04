@@ -9,8 +9,10 @@
 //! fixed amount of decoding per frame. Ported from BRYX's mixer on its
 //! orchestral-score branch.
 
-use crate::chip8::mulaw;
-use crate::mix::{pan_gains, Command, MixerConfig};
+use std::marker::PhantomData;
+
+use crate::mix::engine::{self, Backend, Looping, OneShot, Rates};
+use crate::mix::{sample_at, Command, MixerConfig};
 
 use super::stream::QoaPlayer;
 
@@ -57,6 +59,9 @@ pub trait Sound: Copy + PartialEq + Send + 'static {
     }
 }
 
+/// The advanced engine's sources for the shared mixer.
+struct Advanced<S>(PhantomData<S>);
+
 /// What an effect voice plays.
 #[allow(clippy::large_enum_variant)] // one player inline beats a box per voice
 enum Source {
@@ -70,7 +75,18 @@ enum Source {
     Qoa(QoaPlayer),
 }
 
-impl Source {
+impl OneShot for Source {
+    fn next(&mut self) -> (f32, f32) {
+        match self {
+            Source::MuLaw { data, pos, step } => {
+                let s = sample_at(data, *pos);
+                *pos += *step;
+                (s, s)
+            }
+            Source::Qoa(player) => player.next(),
+        }
+    }
+
     fn finished(&self) -> bool {
         match self {
             Source::MuLaw { data, pos, .. } => *pos >= data.len() as f64,
@@ -79,65 +95,38 @@ impl Source {
     }
 }
 
-struct Voice {
-    source: Source,
-    left: f32,
-    right: f32,
-    /// New music waits while this voice sounds.
-    holds_music: bool,
-    /// 1 while playing; falls to 0 at `fade_step` a frame once cut.
-    fade: f32,
-    fade_step: f32,
-}
-
 /// What a music loop plays.
 #[allow(clippy::large_enum_variant)]
 enum LoopSource {
     MuLaw {
         data: &'static [u8],
         pos: f64,
+        step: f64,
     },
     Qoa(QoaPlayer),
     /// A clip that does not decode plays as silence and still crossfades.
     Silent,
 }
 
-struct Loop<S> {
-    sound: S,
-    source: LoopSource,
-    /// 0..1 crossfade position, moving toward `target`; the gain is its
-    /// equal-power curve ([`crossfade_gain`]).
-    level: f32,
-    target: f32,
-}
-
-/// Effects, stingers and one music loop, mixed into a stereo stream.
-pub struct Mixer<S: Sound> {
-    config: MixerConfig,
-    /// Mu-law samples per output frame at pitch 1.
-    rate_ratio: f64,
-    output_rate: f32,
-    voices: Vec<Voice>,
-    /// The playing loop first; at most one fading one after it.
-    music: Vec<Loop<S>>,
-    music_level: f32,
-    music_level_now: f32,
-    duck_secs: f32,
-    duck_now: f32,
-    effects_on: bool,
-    music_on: bool,
-    /// A music change waiting for the held sounds to finish.
-    pending: Option<Option<S>>,
-}
-
-/// Linear interpolation into mu-law `data` at fractional position `pos`.
-/// Past the end is silence.
-fn sample_at(data: &[u8], pos: f64) -> f32 {
-    let i = pos as usize;
-    let frac = (pos - i as f64) as f32;
-    let a = data.get(i).map_or(0.0, |&b| mulaw::sample(b));
-    let b = data.get(i + 1).map_or(0.0, |&b| mulaw::sample(b));
-    a + (b - a) * frac
+impl Looping for LoopSource {
+    fn next(&mut self) -> (f32, f32) {
+        match self {
+            LoopSource::Qoa(player) => player.next(),
+            LoopSource::MuLaw { data, pos, step } => {
+                if data.is_empty() {
+                    (0.0, 0.0)
+                } else {
+                    let s = sample_at(data, *pos);
+                    *pos += *step;
+                    if *pos >= data.len() as f64 {
+                        *pos -= data.len() as f64;
+                    }
+                    (s, s)
+                }
+            }
+            LoopSource::Silent => (0.0, 0.0),
+        }
+    }
 }
 
 /// The gain at crossfade position `level` (0..1): a quarter sine, so two
@@ -147,6 +136,54 @@ fn sample_at(data: &[u8], pos: f64) -> f32 {
 fn crossfade_gain(level: f32) -> f32 {
     (level.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2).sin()
 }
+
+impl<S: Sound> Backend for Advanced<S> {
+    type Sound = S;
+    type OneShot = Source;
+    type Looping = LoopSource;
+
+    fn one_shot(sound: S, pitch: f64, rates: &Rates) -> Option<Source> {
+        match sound.clip() {
+            Clip::MuLaw(data) => Some(Source::MuLaw {
+                data,
+                pos: 0.0,
+                step: rates.rate_ratio * pitch,
+            }),
+            Clip::Qoa(bytes) => match QoaPlayer::new(bytes, rates.output_rate, false) {
+                Ok(mut player) => {
+                    player.step *= pitch;
+                    Some(Source::Qoa(player))
+                }
+                // Not QOA: nothing to play.
+                Err(_) => None,
+            },
+        }
+    }
+
+    fn looping(sound: S, rates: &Rates) -> LoopSource {
+        match sound.clip() {
+            Clip::MuLaw(data) => LoopSource::MuLaw {
+                data,
+                pos: 0.0,
+                step: rates.rate_ratio,
+            },
+            Clip::Qoa(bytes) => QoaPlayer::new(bytes, rates.output_rate, true)
+                .map_or(LoopSource::Silent, LoopSource::Qoa),
+        }
+    }
+
+    fn holds_music(sound: S) -> bool {
+        sound.holds_music()
+    }
+
+    /// An equal-power crossfade.
+    fn crossfade(sample: f32, level: f32, music_gain: f32) -> f32 {
+        sample * (crossfade_gain(level) * music_gain)
+    }
+}
+
+/// Effects, stingers and one music loop, mixed into a stereo stream.
+pub struct Mixer<S: Sound>(engine::Mixer<Advanced<S>>);
 
 impl<S: Sound> Mixer<S> {
     /// A mixer with the default [`MixerConfig`], writing at `output_rate`.
@@ -158,238 +195,33 @@ impl<S: Sound> Mixer<S> {
     /// [`MixerConfig::sample_rate`] is the rate of the [`Clip::MuLaw`]
     /// clips; a QOA clip carries its own.
     pub fn with_config(config: MixerConfig, output_rate: u32) -> Self {
-        let voices = config.voices.max(1);
-        Self {
-            config: MixerConfig { voices, ..config },
-            rate_ratio: f64::from(config.sample_rate) / f64::from(output_rate.max(1)),
-            output_rate: output_rate.max(1) as f32,
-            voices: Vec::with_capacity(voices),
-            music: Vec::with_capacity(2),
-            music_level: 1.0,
-            music_level_now: 1.0,
-            duck_secs: 0.0,
-            duck_now: 1.0,
-            effects_on: true,
-            music_on: true,
-            pending: None,
-        }
+        Self(engine::Mixer::with_config(config, output_rate))
     }
 
     /// The configuration this mixer runs with.
     pub fn config(&self) -> &MixerConfig {
-        &self.config
-    }
-
-    /// Whether a sound that holds the music is still sounding.
-    fn music_held(&self) -> bool {
-        self.voices.iter().any(|v| v.holds_music && v.fade > 0.0)
-    }
-
-    /// Crossfade to `next` now.
-    fn switch_music(&mut self, next: Option<S>) {
-        if self.music_track() == next {
-            return;
-        }
-        for playing in &mut self.music {
-            playing.target = 0.0;
-        }
-        self.music.retain(|l| l.level > 0.0);
-        if self.music.len() > 1 {
-            // Never more than one loop fading out: drop the quietest.
-            self.music.truncate(1);
-        }
-        if let Some(sound) = next {
-            let source = match sound.clip() {
-                Clip::MuLaw(data) => LoopSource::MuLaw { data, pos: 0.0 },
-                Clip::Qoa(bytes) => QoaPlayer::new(bytes, self.output_rate, true)
-                    .map_or(LoopSource::Silent, LoopSource::Qoa),
-            };
-            self.music.insert(
-                0,
-                Loop {
-                    sound,
-                    source,
-                    level: 0.0,
-                    target: 1.0,
-                },
-            );
-        }
+        self.0.config()
     }
 
     /// Carries out one command.
     pub fn apply(&mut self, command: Command<S>) {
-        match command {
-            Command::Play {
-                sound,
-                gain,
-                pan,
-                pitch,
-                duck,
-            } => {
-                if !self.effects_on {
-                    return;
-                }
-                if duck > 0.0 {
-                    self.duck_secs = self.duck_secs.max(duck);
-                }
-                let pitch = f64::from(pitch.max(0.05));
-                let source = match sound.clip() {
-                    Clip::MuLaw(data) => Source::MuLaw {
-                        data,
-                        pos: 0.0,
-                        step: self.rate_ratio * pitch,
-                    },
-                    Clip::Qoa(bytes) => match QoaPlayer::new(bytes, self.output_rate, false) {
-                        Ok(mut player) => {
-                            player.step *= pitch;
-                            Source::Qoa(player)
-                        }
-                        // Not QOA: nothing to play.
-                        Err(_) => return,
-                    },
-                };
-                if self.voices.len() >= self.config.voices {
-                    self.voices.remove(0);
-                }
-                let (l, r) = pan_gains(pan);
-                self.voices.push(Voice {
-                    source,
-                    left: gain * l,
-                    right: gain * r,
-                    holds_music: sound.holds_music(),
-                    fade: 1.0,
-                    fade_step: 0.0,
-                });
-            }
-            Command::Music(next) => {
-                if next.is_some() && self.music_held() {
-                    // The old track still fades out now; the new one waits
-                    // for the held sounds to finish (`render`).
-                    self.switch_music(None);
-                    self.pending = Some(next);
-                } else {
-                    self.pending = None;
-                    self.switch_music(next);
-                }
-            }
-            Command::CutHeld => {
-                let step = 1.0 / (self.config.cut_secs * self.output_rate);
-                for voice in self.voices.iter_mut().filter(|v| v.holds_music) {
-                    voice.fade_step = step;
-                }
-            }
-            Command::MusicLevel(level) => self.music_level = level.clamp(0.0, 1.0),
-            Command::Enable { effects, music } => {
-                self.effects_on = effects;
-                self.music_on = music;
-                if !effects {
-                    self.voices.clear();
-                }
-            }
-        }
+        self.0.apply(command);
     }
 
     /// Fills `out` (interleaved, `channels` per frame) with the mix. One
     /// channel gets both sides summed; past two, the rest are silent.
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
-        let channels = channels.max(1);
-        let dt = 1.0 / self.output_rate;
-        let fade_step = dt / self.config.crossfade_secs;
-        let MixerConfig {
-            music_gain,
-            duck_level,
-            duck_release_secs,
-            master,
-            ..
-        } = self.config;
-        for frame in out.chunks_mut(channels) {
-            let (mut left, mut right) = (0.0f32, 0.0f32);
-
-            for voice in &mut self.voices {
-                let (l, r) = match &mut voice.source {
-                    Source::MuLaw { data, pos, step } => {
-                        let s = sample_at(data, *pos);
-                        *pos += *step;
-                        (s, s)
-                    }
-                    Source::Qoa(player) => player.next(),
-                };
-                left += l * voice.fade * voice.left;
-                right += r * voice.fade * voice.right;
-                voice.fade = (voice.fade - voice.fade_step).max(0.0);
-            }
-
-            // Music: level eases toward its target (pause, mode), the duck
-            // holds while a stinger plays and releases after.
-            let music_target = if self.music_on { self.music_level } else { 0.0 };
-            self.music_level_now += (music_target - self.music_level_now) * (dt * 6.0).min(1.0);
-            if self.duck_secs > 0.0 {
-                self.duck_secs -= dt;
-                self.duck_now += (duck_level - self.duck_now) * (dt * 30.0).min(1.0);
-            } else {
-                self.duck_now += (1.0 - self.duck_now) * (dt / duck_release_secs * 4.0).min(1.0);
-            }
-            let music_gain = music_gain * self.music_level_now * self.duck_now;
-            for track in &mut self.music {
-                track.level = if track.level < track.target {
-                    (track.level + fade_step).min(track.target)
-                } else {
-                    (track.level - fade_step).max(track.target)
-                };
-                let gain = crossfade_gain(track.level) * music_gain;
-                let (l, r) = match &mut track.source {
-                    LoopSource::Qoa(player) => player.next(),
-                    LoopSource::MuLaw { data, pos } => {
-                        if data.is_empty() {
-                            (0.0, 0.0)
-                        } else {
-                            let s = sample_at(data, *pos);
-                            *pos += self.rate_ratio;
-                            if *pos >= data.len() as f64 {
-                                *pos -= data.len() as f64;
-                            }
-                            (s, s)
-                        }
-                    }
-                    LoopSource::Silent => (0.0, 0.0),
-                };
-                left += l * gain;
-                right += r * gain;
-            }
-
-            // Soft limit: transparent at normal levels, never a hard clip
-            // when a dozen sounds start on the same frame.
-            let (l, r) = ((left * master).tanh(), (right * master).tanh());
-            match frame {
-                [mono] => *mono = (l + r) * 0.5,
-                [a, b, rest @ ..] => {
-                    *a = l;
-                    *b = r;
-                    rest.fill(0.0);
-                }
-                [] => {}
-            }
-        }
-        self.voices.retain(|v| !v.source.finished() && v.fade > 0.0);
-        self.music.retain(|t| t.target > 0.0 || t.level > 0.0);
-        if self.pending.is_some() && !self.music_held() {
-            if let Some(next) = self.pending.take() {
-                self.switch_music(next);
-            }
-        }
+        self.0.render(out, channels);
     }
 
     /// Voices sounding now (effects and stingers).
     pub fn voice_count(&self) -> usize {
-        self.voices.len()
+        self.0.voice_count()
     }
 
     /// The loop the music is heading to: the one playing or fading in.
     pub fn music_track(&self) -> Option<S> {
-        self.music
-            .first()
-            .filter(|l| l.target > 0.0)
-            .map(|l| l.sound)
+        self.0.music_track()
     }
 }
 
@@ -397,6 +229,7 @@ impl<S: Sound> Mixer<S> {
 mod tests {
     use super::*;
     use crate::advanced::qoa::QoaStream;
+    use crate::chip8::mulaw;
     use std::sync::OnceLock;
 
     /// 12,000 stereo frames at 48 kHz (a quarter second), made by the
@@ -476,12 +309,15 @@ mod tests {
         let mut out = vec![0.0f32; 2 * 4_410];
         mixer.render(&mut out, 2);
         assert!(out.iter().any(|s| s.abs() > 0.01), "audible");
-        assert!(mixer.music_held(), "and holding the music while it sounds");
+        assert!(
+            mixer.0.music_held(),
+            "and holding the music while it sounds"
+        );
         for _ in 0..2 {
             mixer.render(&mut out, 2);
         }
         assert_eq!(mixer.voice_count(), 0, "gone after its last frame");
-        assert!(!mixer.music_held());
+        assert!(!mixer.0.music_held());
         mixer.render(&mut out, 2);
         assert!(out.iter().all(|s| *s == 0.0), "and silent after it");
     }

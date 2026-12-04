@@ -7,7 +7,12 @@
 //! The mixers themselves ([`chip8::Mixer`](crate::chip8::Mixer) over mu-law,
 //! [`advanced::Mixer`](crate::advanced::Mixer) over mu-law and QOA) stay
 //! with their engines: they differ in what they read, not in what they are
-//! asked.
+//! asked. What they are asked runs once, in [`engine`], over the sources
+//! each engine supplies.
+
+pub(crate) mod engine;
+
+use crate::chip8::mulaw;
 
 /// What a program asks the mixer to do.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,4 +94,14 @@ impl Default for MixerConfig {
 pub fn pan_gains(pan: f32) -> (f32, f32) {
     let angle = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
     (angle.cos(), angle.sin())
+}
+
+/// Linear interpolation into mu-law `data` (read in place) at fractional
+/// position `pos`. Past the end is silence.
+pub(crate) fn sample_at(data: &[u8], pos: f64) -> f32 {
+    let i = pos as usize;
+    let frac = (pos - i as f64) as f32;
+    let a = data.get(i).map_or(0.0, |&b| mulaw::sample(b));
+    let b = data.get(i + 1).map_or(0.0, |&b| mulaw::sample(b));
+    a + (b - a) * frac
 }
