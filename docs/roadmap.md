@@ -38,7 +38,7 @@ green; nothing merges on red.
 | Bead | Adds | Consumer it serves |
 |---|---|---|
 | `sono-pdd.1` | `advanced::score::Score::open(path)`: title, rate, loop, length, tempo map (`bpm_at`, `seconds_at`), instruments with kinds and maps, buses, auxes, every input read (`inputs`); `sonomorph_score.h` with a size test, `tests/score_view.rs` | M Studio (tempo), Megablast (cache key) |
-| `sono-pdd.3` | `sonomorph-render --measure`: frames, RMS per quarter second, peak dBFS, loop seam delta | Megablast, Polyfall previews |
+| `sono-pdd.3` | `sonomorph-render --measure`: frames, peak and RMS dBFS, full-scale samples, audible length, loop flag, seam jump and level step, RMS per quarter second; `tests/render_cli.rs` | Megablast, Polyfall previews |
 | `sono-0ia.1` | `output::Mix` (public) and `Output::open_mix(impl Mix)` on both engines | Megablast (one stream, one limiter) |
 | `sono-0ia.2` | `Studio::open_live_with(.., looping)` or a named constructor; default unchanged | Megablast (seams) |
 | `sono-0ia.3` | `Output::open_or_silent()` on both engines | every consumer that owns a device |

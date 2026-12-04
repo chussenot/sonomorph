@@ -32,6 +32,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
   once), resolved as the render resolves them. A player gets the tempo
   without reading the text; a build keys a render cache on exactly the
   files a score depends on. In C: `sonomorph_score.h`.
+- `sonomorph-render --measure <in> [<out>] [rate]` prints, one `key
+  value` a line, what a preview script computes from the written file:
+  frames, rate, length, sample peak and integrated RMS in dBFS, samples at
+  full scale, the audible length, whether a `.score` loops, the loop seam
+  (the jump across the wrap against the piece's own steps, and the level
+  step), and the RMS of every quarter second. Measured on the render
+  itself, before quantization; the output file is optional with it.
 - The documentation gains an *Evolution* section: the audit of the crate
   and its four consumers (`docs/audit.md`), the assessment of ABC and
   `.score` and the decision against a shared musical model
