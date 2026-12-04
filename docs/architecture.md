@@ -58,6 +58,7 @@ flowchart TB
 | `src/mix/` | What both mixers share: the commands, the configuration, the pan law, and the state machine they run (private; see [The mixers](#the-mixers)) |
 | `src/output.rs` | The audio device both engines share: `Device`, and the public `Mix` trait a program's own mix implements |
 | `scripts/check-contracts.sh` | The checks CI runs for what consumers rely on: `output` links no C compiler; the chip8 C tree compiles as Electric Pulse's Makefile compiles it |
+| `scripts/check-consumers.sh` | Builds and tests each consumer against this checkout, in a copy, without touching it: the check before a release ([Development](development.md#checks)) |
 | `src/bin/sonomorph-render.rs` | The command-line renderer |
 | `tests/` | Integration tests, and `tests/probes/`: one small score per engine feature |
 
