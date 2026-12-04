@@ -57,8 +57,8 @@ the consumer's scores. It prints one line per step and never writes into
 a consumer. `docs/development.md` says how to run it.
 
 Run on this branch's HEAD, before 0.2.0, with the consumers at their
-current pins (Electric Pulse `d13a522`, Megablast `c644547`, M Studio the
-sibling checkout; Polyfall names no revision):
+pins at the time (Electric Pulse `d13a522`, Megablast `c644547`, M Studio the
+sibling checkout; Polyfall named no revision):
 
 | Consumer | Step | Result |
 |---|---|---|
@@ -145,21 +145,35 @@ tracked the `advanced` branch at 3c2eaf0. The pin to 0.2.0 is
 
 ### M Studio
 
-1. `SONOMORPH_REV` in `mise.toml` to the 0.2.0 commit (renders are
-   unchanged: the CLI is).
-2. Pin the live engine: either a `rev` on a git dependency instead of the
-   sibling path, or a documented checkout of the same commit beside the
-   repository. This closes the known limit in `docs/internals/studio.md`.
-3. Then: read the tempo map through `advanced::score` (`bpm_at`,
-   `seconds_at`) instead of scanning the rig's text.
+Done on 2026-12-04 ([chussenot/MStudio#11](https://github.com/chussenot/MStudio/pull/11)),
+the three steps in one commit:
+
+1. `SONOMORPH_REV` in `mise.toml` to the 0.2.0 commit. Filament renders
+   byte-identical (QOA and WAV) with the old pin and with 0.2.0.
+2. The live engine is a git dependency at the same `rev` in
+   `studio/Cargo.toml`, library included, in place of the sibling
+   checkout; a test of the studio fails when the two pins differ. The
+   known limit in `docs/internals/studio.md` is closed and the docs no
+   longer ask for a checkout beside the repository.
+3. The rig's tempo is `Score::open(rig)?.bpm_at(0.0)`, so a tempo set in
+   an included file is seen; a scan of the rig's own text was the old way.
+
+Nothing remains on the roadmap for M Studio. The repository has no CI:
+its gates are `cargo fmt --check`, `cargo clippy -D warnings` and `cargo
+test` of both crates, and `mkdocs build --strict`.
 
 ### Polyfall
 
-Nothing. `mise run audio` builds the CLI at whatever revision it names; on
-0.2.0 it renders the same files (checked above). `sonomorph-render
---measure` can replace the measurement half of `tools/sound/bench.py`:
-its `peak_dbfs`, `rms_dbfs`, `sounding_secs`, `seam_jump` and
-`rms_dbfs_quarters` are the numbers that script computes.
+Done on 2026-12-04 ([chussenot/polyfall#25](https://github.com/chussenot/polyfall/pull/25)):
+no code changes. `audio/README.md` now installs the renderer at tag
+`0.2.0` and says that a newer engine comes with its own commit
+re-rendering every asset after `mise run sound-check`; the 0.2.0 renders
+of the committed assets were checked again (16 of 17 effects
+bit-identical, `logo.wav` one LSB apart in places as noted above, every
+music render the committed length). `sonomorph-render --measure` is
+documented there as the equivalent of the measurement half of
+`tools/sound/bench.py`, but not wired into CI: `bench.py check` has to
+run there without the renderer built.
 
 ## Working agreements
 
