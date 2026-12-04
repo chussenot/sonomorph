@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
+
 ### Changed
 
 - The documentation is a MkDocs site (`mkdocs.yml`, `docs/`): the README
