@@ -85,6 +85,7 @@
 /* Seconds of a loop's seam crossfade (at most a quarter of the loop). */
 #define LOOP_SEAM_SECS 0.1
 #define MAX_DEPTH 4
+#define MAX_SUBST 16    /* SONOMORPH: instrument substitutions in force at once */
 #define DEFAULT_POLY 24
 
 enum { KIND_SYNTH = 0, KIND_SAMPLER = 1 };
@@ -211,6 +212,12 @@ typedef struct {
      * outside such an include, so a score without them reads as before. */
     double at;
     float transpose;
+    /* SONOMORPH: what an include substitutes (`inst=<from>:<to>`, looked up
+     * last entry first, so an inner include's mapping wins) and adds to
+     * every velocity it writes (`vel=`). Empty and zero outside one. */
+    struct { char from[32], to[32]; } subst[MAX_SUBST];
+    int nsubst;
+    int vel;
     /* SONOMORPH: what the parse read, for sonomorph_score.h: `title`, and
      * every file it opened or an instrument named, once each. Neither is
      * read by the render. */
@@ -240,6 +247,15 @@ static int find_bus(const Score *s, const char *n)
         if (!strcmp(s->bus[i].name, n)) return i;
     return -1;
 }
+/* SONOMORPH: the instrument an include's `inst=<from>:<to>` sends a name
+ * to; the name itself outside one. The last mapping made wins. */
+static const char *subst_inst(const Score *s, const char *n)
+{
+    for (int i = s->nsubst - 1; i >= 0; i--)
+        if (!strcmp(s->subst[i].from, n)) return s->subst[i].to;
+    return n;
+}
+
 static int find_aux(const Score *s, const char *n)
 {
     for (int i = 0; i < s->naux; i++)
@@ -555,6 +571,7 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
          * one before: a bar repeated without a file per repeat. */
         double at = s->at;
         float transpose = s->transpose;
+        int nsubst = s->nsubst, vel = s->vel;
         double placed = at, every = 0;
         int times = 1;
         for (int i = 2; i < nt; i++) {
@@ -562,9 +579,26 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
             char *end;
             if (!eq) return fail(s, file, ln, "expected key=value", tok[i]);
             *eq = 0;
+            /* `inst=<from>:<to>`: the file's notes, ramps and trims on
+             * <from> go to <to>, declared already. Several may stack. */
+            if (!strcmp(tok[i], "inst")) {
+                char *colon = strchr(eq + 1, ':');
+                if (!colon || colon == eq + 1 || !colon[1]) return fail(s, file, ln, "inst needs <from>:<to>", eq + 1);
+                *colon = 0;
+                if (find_inst(s, colon + 1) < 0) return fail(s, file, ln, "inst: unknown instrument (declare it first)", colon + 1);
+                if (s->nsubst == MAX_SUBST) return fail(s, file, ln, "too many instrument substitutions", eq + 1);
+                snprintf(s->subst[s->nsubst].from, sizeof s->subst[0].from, "%s", eq + 1);
+                snprintf(s->subst[s->nsubst].to, sizeof s->subst[0].to, "%s", colon + 1);
+                s->nsubst++;
+                continue;
+            }
             double v = strtod(eq + 1, &end);
             if (end == eq + 1 || *end) return fail(s, file, ln, "bad number", eq + 1);
             if (!strcmp(tok[i], "at")) placed = at + v;
+            else if (!strcmp(tok[i], "vel")) {
+                if ((double)(int)v != v) return fail(s, file, ln, "vel needs a whole number", eq + 1);
+                s->vel = vel + (int)v;
+            }
             else if (!strcmp(tok[i], "transpose")) s->transpose = transpose + (float)v;
             else if (!strcmp(tok[i], "times")) {
                 times = (int)v;
@@ -582,6 +616,8 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         }
         s->at = at;
         s->transpose = transpose;
+        s->nsubst = nsubst;
+        s->vel = vel;
         return rc;
     }
 
@@ -727,7 +763,7 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         Note n = {0};
         n.beat = atof(tok[1]);
         n.dur = atof(tok[2]);
-        n.inst = find_inst(s, tok[3]);
+        n.inst = find_inst(s, subst_inst(s, tok[3]));
         n.pitch = parse_pitch(tok[4]);
         n.vel = atoi(tok[5]);
         n.legato = nt > 6 && !strcmp(tok[6], "legato");
@@ -735,6 +771,9 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         if (n.pitch < 0) return fail(s, file, ln, "bad pitch", tok[4]);
         if (n.vel < 1 || n.vel > 127 || n.dur <= 0) return fail(s, file, ln, "bad velocity or length", NULL);
         n.beat += s->at;            /* SONOMORPH: the include's placement */
+        n.vel += s->vel;            /* SONOMORPH: the include's vel=, kept in 1..127 */
+        if (n.vel < 1) n.vel = 1;
+        if (n.vel > 127) n.vel = 127;
         n.pitch += s->transpose;
         if (n.beat < 0 || n.pitch < 0) return fail(s, file, ln, "note placed before beat 0 or below pitch 0", NULL);
         return add_note(s, n);
@@ -748,7 +787,7 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         *dot = 0;
         const char *param = dot + 1;
         if (!strcmp(tok[1], "master")) { r.tkind = T_MASTER; r.index = 0; }
-        else if ((r.index = find_inst(s, tok[1])) >= 0) r.tkind = T_INST;
+        else if ((r.index = find_inst(s, subst_inst(s, tok[1]))) >= 0) r.tkind = T_INST;
         else if ((r.index = find_bus(s, tok[1])) >= 0) r.tkind = T_BUS;
         else if ((r.index = find_aux(s, tok[1])) >= 0) r.tkind = T_AUX;
         else return fail(s, file, ln, "unknown ramp target", tok[1]);
@@ -775,7 +814,7 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         float *gain_db;
         int index;
         if (!strcmp(tok[1], "master")) gain_db = &s->master_gain_db;
-        else if ((index = find_inst(s, tok[1])) >= 0) gain_db = &s->inst[index].gain_db;
+        else if ((index = find_inst(s, subst_inst(s, tok[1]))) >= 0) gain_db = &s->inst[index].gain_db;
         else if ((index = find_bus(s, tok[1])) >= 0) gain_db = &s->bus[index].gain_db;
         else if ((index = find_aux(s, tok[1])) >= 0) gain_db = &s->aux[index].gain_db;
         else return fail(s, file, ln, "unknown trim target (declare it first)", tok[1]);

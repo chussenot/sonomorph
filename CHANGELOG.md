@@ -45,6 +45,12 @@ a minor release may do.
 
 ### Added
 
+- `include <file> inst=<from>:<to> vel=<±n>` in a `.score`: the file's
+  notes, ramps and trims on `<from>` play on `<to>`, and `n` is added to
+  every velocity it writes (kept in 1 to 127), so one motif file serves
+  the lead, the horns and the trumpets (Megablast's P3). Several `inst=`
+  keys stack; a nested include's mapping wins. A score without the keys
+  reads as before. The probe is `tests/studio_probes/studio_subst.score`.
 - `include <file> times=<n> every=<beats>` in a `.score`: the file is
   read `n` times, each placed `every` beats after the one before, from
   `at=`; a bar that repeats no longer needs a file per repeat

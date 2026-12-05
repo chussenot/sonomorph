@@ -114,6 +114,11 @@ as BRYX rendered it, within 0.1%.
   the file `n` times, the k-th placed `k * every` beats after `at=`. The
   placement is the one `at=` already makes; a score without the keys
   reads once as before. The probe is `studio_repeat.score`.
+- **A substituted include.** `include <file> inst=<from>:<to> vel=<n>`:
+  the file's notes, ramps and trims on `<from>` go to `<to>` (a table on
+  the include's scope, last mapping first), and `n` is added to every
+  velocity it writes, kept in 1..127. Both end with the file. A score
+  without the keys reads as before. The probe is `studio_subst.score`.
 
 ## Rules
 

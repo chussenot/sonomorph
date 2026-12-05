@@ -100,7 +100,7 @@ sharp: `F#3`).
 | `loop on` | Render warm-up passes and keep the last: the seam carries the end's tails (reverb, delay, releases) into the start. |
 | `tail <seconds>` | Extra render after the end (not a loop). |
 | `seed <n>` | The seed for every voice's randomness. |
-| `include <path> [at=<beat>] [transpose=<semitones>] [times=<n> every=<beats>]` | Another file: an instrument library, or a pattern placed in time, once or `times` times `every` beats apart (see Patterns). |
+| `include <path> [at=<beat>] [transpose=<semitones>] [times=<n> every=<beats>] [inst=<from>:<to>]... [vel=<±n>]` | Another file: an instrument library, or a pattern placed in time, once or `times` times `every` beats apart, on other instruments or at another velocity (see Patterns). |
 | `aux <name> reverb preset=room\|stage\|hall\|long [rt60= predelay= size= damping= lowcut= width= mod=] [gain=<dB>]` | A reverb return. |
 | `aux <name> delay time=<beats> [time_r=<beats>] feedback= [pingpong=1] [lowcut=<Hz>] [highcut=<Hz>] [gain=<dB>]` | A delay return. |
 | `bus <name> [gain=<dB>] [hpf=<Hz>] [lowshelf=<Hz>:<dB>] [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>] [comp=<threshold dB>:<ratio>:<attack s>:<release s>[:<makeup dB>]] [key=<instrument>] [send=<aux>:<dB>]...` | A group bus: EQ, a compressor (keyed by an instrument's notes for sidechain ducking), sends. |
@@ -156,6 +156,19 @@ is read `times` times, each placed `every` beats after the one before,
 starting at `at=`. `include drums_bar.inc times=8 every=4` is eight bars
 of the pattern. A file read this way holds notes and ramps, not
 declarations: an instrument it declared would be declared twice.
+
+A pattern names its instrument, and a motif that passes from the lead
+to the horns to the trumpets would be three files. `inst=<from>:<to>`
+plays the file's notes on `<from>`, and its ramps and trims of it, on
+`<to>`, which the score declares first; several `inst=` keys stack, and
+a nested include's mapping wins over its parent's. `vel=<±n>` adds to
+every velocity the file writes, kept within 1 to 127, and adds up
+through nested includes.
+
+```text
+include motif.inc at=0  inst=synth_lead:brass_horns
+include motif.inc at=8  inst=synth_lead:brass_trumpets vel=-12
+```
 
 An instrument without `bus=` plays on the first bus declared, or on
 `main` when the score declares none.
