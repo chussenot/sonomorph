@@ -26,7 +26,7 @@ additive, engine-local, and loses nothing.
 | Model of time | A grid: `bpm` and `step_ms` give the step; `swing` in percent; a voice is one frequency per step (0 is a rest); patterns are step counts | Events: a note starts at a beat and lasts a number of beats; `tempo <beat> <bpm>` changes the tempo from a beat on; seconds for tails and the lead-in |
 | Pitch | Note names in a key signature, resolved to frequencies at parse time (`Voice::steps: Vec<f64>`); glide between steps | MIDI note numbers as floats, so cents and glissandi are plain numbers |
 | Dynamics | Per voice: amplitude, ADSR, gate percent, staccato decorations | Per note: velocity; per instrument: the patch's envelope; `ramp` lines automate gain, cutoff and pitch over beats |
-| Instruments | Up to 12 voices of four waveforms (square, pulse, triangle, noise) with duty, vibrato, glide, an FX bus | Up to 48 named instruments: analog-style synth patches or SFZ sample sets with velocity layers, from `.inc` files and the library |
+| Instruments | Up to 12 voices of four waveforms (square, pulse, triangle, noise) with duty, vibrato, glide, an FX bus | Up to 64 named instruments: analog-style synth patches or SFZ sample sets with velocity layers, from `.inc` files and the library |
 | Mix | Four FX buses: delay, drive, lowpass, sidechain, ladder filter; a reverb | Eight buses with compressors, six aux returns (reverbs, delays), sends, a master with glue compression and a limiter |
 | Structure | `%%pattern`, `%%arrangement`; the jam generator varies an arrangement by seed | `include file at=<beat> transpose=<n>`; no sections, repeats or variations |
 | Rate and width | 22 050 Hz mono by design (an 8-bit style) | 48 kHz stereo by default; any rate |

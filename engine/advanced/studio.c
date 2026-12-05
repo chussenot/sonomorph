@@ -73,8 +73,11 @@
 #include "sonomorph_score.h"
 #include "sonomorph_studio.h"
 
-#define MAX_INST 48
-#define MAX_BUS 8
+/* SONOMORPH: 48 instruments and 8 buses once; a full arrangement (M
+ * Studio's Filament: 46 and 8) ran out. The tables these size live in
+ * one heap block, so raising them changes no render. */
+#define MAX_INST 64
+#define MAX_BUS 12
 #define MAX_AUX 6
 #define MAX_SENDS 4
 #define MAX_EQ 4

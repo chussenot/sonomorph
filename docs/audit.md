@@ -262,7 +262,7 @@ Two text formats, two parsers, no conversion between them:
 | Parsed by | `engine/chip8/abc.c` into `AbcMusic`, then `SeqSong` (steps) | `engine/advanced/studio.c` into `Score` (notes, ramps, includes) |
 | Time | Steps of `step_ms` at `bpm`, swing in percent | Beats at a tempo map (`tempo <beat> <bpm>`), seconds for tails |
 | Pitch | Note names; stored as one frequency per step (`Voice::steps: Vec<f64>`) | MIDI note numbers as `f32` (cents allowed) |
-| Instruments | Up to 12 voices: waveform, duty, ADSR, vibrato, glide, FX bus | Up to 48 named instruments: synth patches or SFZ sample sets, from `include` files |
+| Instruments | Up to 12 voices: waveform, duty, ADSR, vibrato, glide, FX bus | Up to 64 named instruments: synth patches or SFZ sample sets, from `include` files |
 | Structure | `%%pattern`, `%%arrangement`, jam variations | `include x.inc at=<beat> transpose=<n>`; no sections or repeats |
 | Mix | 4 FX buses (delay, drive, lowpass, sidechain, ladder) | 8 buses, 6 aux returns, master; sends; `ramp` automation on gain, cutoff, pitch |
 | Rust view | `chip8::song::Song` (read-only) | none |

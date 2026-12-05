@@ -126,6 +126,11 @@ as BRYX rendered it, within 0.1%.
   rest. Ramps and tempo changes stay. A score without the line is not
   touched. The probe is `studio_swing.score`, rendered against
   `studio_swing_hand.score`, the same written by hand.
+- **Limits.** `MAX_INST` is 64 (was 48) and `MAX_BUS` 12 (was 8): the
+  tables they size are fields of the one `StStudio` heap block and the
+  per-block work buffers, so a score within the old limits renders
+  byte for byte as before (the fingerprints prove it) and a fuller one
+  now opens.
 
 ## Rules
 

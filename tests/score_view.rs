@@ -384,3 +384,47 @@ fn a_swing_ratio_is_between_0_and_1_on_a_grid_above_0() {
         }
     }
 }
+
+#[test]
+fn a_score_may_declare_64_instruments_and_12_buses_and_no_more() {
+    let dir = Scratch::new("limits");
+    let score_with = |inst: usize, bus: usize| {
+        let mut text = String::from("score 1\nlength 4\n");
+        for b in 0..bus {
+            text.push_str(&format!("bus b{b}\n"));
+        }
+        for i in 0..inst {
+            text.push_str(&format!("inst i{i} synth\n"));
+        }
+        text
+    };
+    let full = Score::open(dir.write("full.score", &score_with(64, 12))).unwrap();
+    assert_eq!(full.instruments().len(), 64);
+    assert_eq!(full.buses().len(), 12);
+    match Score::open(dir.write("inst.score", &score_with(65, 1))) {
+        Err(RenderError::Score(why)) => assert!(why.contains("too many instruments"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    match Score::open(dir.write("bus.score", &score_with(1, 13))) {
+        Err(RenderError::Score(why)) => assert!(why.contains("too many buses"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_whole_library_fits_in_one_score() {
+    let dir = Scratch::new("library");
+    let path = dir.write(
+        "all.score",
+        "score 1\nlength 4\n\
+         include @library/instruments/desk.inc\n\
+         include @library/instruments/orchestra.inc\n\
+         include @library/instruments/electronic.inc\n\
+         include @library/instruments/drumkit.inc\n\
+         include @library/instruments/band.inc\n",
+    );
+    let score = Score::open(&path).unwrap();
+    // The five palettes: the Limits section of docs/score-language.md
+    // quotes this count, so a palette that grows updates both.
+    assert_eq!(score.instruments().len(), 47);
+}

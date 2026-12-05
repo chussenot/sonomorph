@@ -45,6 +45,10 @@ a minor release may do.
 
 ### Added
 
+- A score may declare 64 instruments (was 48) and 12 buses (was 8). M
+  Studio's Filament used 46 and 8. A score within the old limits renders
+  as before.
+
 - `swing <beat> <ratio> [<grid beats>]` in a `.score`: from `<beat>` on,
   each pair of grid steps (eighths unless given) plays with its first
   step `<ratio>` of the pair long and the second the rest, so a pattern
