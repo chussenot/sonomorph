@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
 Additive: every public path, feature name and render of 0.2.0 is as it
 was.
 
