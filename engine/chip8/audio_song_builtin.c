@@ -26,12 +26,15 @@
 
 #define N_C2   36
 
-#define REST_STEP        { SEQ_NOTE_REST, 0,   0, 0, 0 }
-#define BASS_STEP(n)     { n,             112, 92, 0, 0 }
-#define ARP_STEP(n)      { n,              92, 68, 1, 1 }
-#define LEAD_STEP(n)     { n,             108, 88, 0, 0 }
-#define KICK_STEP        { N_C2,          120, 55, 0, 1 }
-#define HAT_STEP         { N_C5,           76, 24, 0, 1 }
+/* SONOMORPH: every SeqStep field (tie, note2, note3 added by BRYX), so
+ * clang's -Wextra does not count the missing ones; the values are what
+ * the omitted fields were zeroed to. */
+#define REST_STEP        { SEQ_NOTE_REST, 0,   0, 0, 0, 0, 0, 0 }
+#define BASS_STEP(n)     { n,             112, 92, 0, 0, 0, 0, 0 }
+#define ARP_STEP(n)      { n,              92, 68, 1, 1, 0, 0, 0 }
+#define LEAD_STEP(n)     { n,             108, 88, 0, 0, 0, 0, 0 }
+#define KICK_STEP        { N_C2,          120, 55, 0, 1, 0, 0, 0 }
+#define HAT_STEP         { N_C5,           76, 24, 0, 1, 0, 0, 0 }
 
 static const char *g_preset_names[ELECTRIC_PULSE_PRESET_COUNT] = {
     "electric_pulse_bass_pulse",
