@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+### Added
+
+- `docs/review-0.3.0.md`: the architecture review of 0.3.0 against its
+  five consumers, with the findings (the device's command channel frees
+  on the audio thread; the library decodes under its lock; no measured
+  worst block; no choice of device or buffer; CI on one platform; BRYX
+  outside the consumer script), the compatibility tiers, and the
+  roadmap that follows (epic `sono-3o1`). Documentation only.
+
 ## [0.3.0] - 2026-12-05
 
 Additive: every public path, feature name and render of 0.2.0 is as it
