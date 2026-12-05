@@ -391,9 +391,28 @@ static int sampler_key(StSamplerPatch *p, const char *k, const char *v)
     return 1;
 }
 
+/* SONOMORPH: a Windows path separates with '\' as well, and a path a
+ * program joined there has both; the last of either ends the directory
+ * (as the sampler reads a map's). */
+static int is_sep(char c)
+{
+    return c == '/' || c == '\\';
+}
+
+/* SONOMORPH: absolute on Windows too: "C:\..." and "\\server\...". */
+static int is_absolute(const char *path)
+{
+    return is_sep(path[0])
+        || (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
+            && path[1] == ':' && is_sep(path[2]));
+}
+
 static void dir_of(const char *path, char *out, size_t n)
 {
-    const char *slash = strrchr(path, '/');
+    const char *slash = NULL;
+    const char *c;
+    for (c = path; *c; c++)
+        if (is_sep(*c)) slash = c;
     size_t len = slash ? (size_t)(slash - path) : 0;
     if (len >= n) len = n - 1;
     if (len) memcpy(out, path, len);
@@ -431,7 +450,7 @@ static void join(const Score *s, const char *dir, const char *rel, char *out, si
 {
     if (s->library[0] && !strncmp(rel, LIBRARY_PREFIX, strlen(LIBRARY_PREFIX)))
         snprintf(out, n, "%s/%s", s->library, rel + strlen(LIBRARY_PREFIX));
-    else if (rel[0] == '/' || !dir[0]) snprintf(out, n, "%s", rel);
+    else if (is_absolute(rel) || !dir[0]) snprintf(out, n, "%s", rel);
     else snprintf(out, n, "%s/%s", dir, rel);
 }
 
@@ -1788,7 +1807,9 @@ StStudio *sono_score_parse(const char *path, const char *library, char *err, siz
 
 static void sono_copy_name(char *out, size_t n, const char *in)
 {
-    size_t len = strnlen(in, n - 1);
+    /* Not strnlen: POSIX 2008, which _XOPEN_SOURCE=600 hides on macOS. */
+    const char *end = memchr(in, 0, n - 1);
+    size_t len = end ? (size_t)(end - in) : n - 1;
     memcpy(out, in, len);
     out[len] = 0;
 }
