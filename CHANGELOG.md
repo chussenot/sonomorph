@@ -29,6 +29,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- `scripts/check-consumers.sh` covers BRYX (`--bryx`, or the checkout
+  found next to this one): `cargo test` with its `audio` feature and
+  `cargo build` without, the git dependency patched to the checkout, as
+  for Megablast. BRYX is the one consumer that matches `Command`
+  exhaustively, so a new variant now fails here before it reaches its
+  pin. Its dependencies need a newer rustc than 1.97; the header says to
+  set `RUSTUP_TOOLCHAIN` when the default is older. The roadmap records
+  each release's run.
+
 - CI builds and tests the crate with every feature on macOS and Windows
   as well as Linux, goldens included. The one GCC-only construct in the
   C engines, an `__attribute__((unused))` in `engine/chip8/abc.c`, is
@@ -58,6 +67,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
   worst block; no choice of device or buffer; CI on one platform; BRYX
   outside the consumer script), the compatibility tiers, and the
   roadmap that follows (epic `sono-3o1`). Documentation only.
+
+### Fixed
+
+- `scripts/check-consumers.sh` could pass a git-dependency consumer
+  against its pin instead of the checkout: Cargo ignores a `[patch]`
+  whose version differs from the locked one, with a warning and a green
+  build, and this manifest has said 0.3.0 since the tag whose manifest
+  said 0.2.0. Each copy's lock is now updated onto the patch first, any
+  step whose log reports an unused patch fails, and M Studio's git
+  dependency is patched like Megablast's instead of a path rewrite that
+  no longer matched anything.
 
 ## [0.3.0] - 2026-12-05
 

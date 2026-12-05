@@ -51,10 +51,10 @@ green; nothing merges on red.
 working tree **without editing the consumer**: every build runs in a copy
 (its `target/`, `.git` and own copy of Sonomorph left behind) whose
 Sonomorph dependency is pointed here: a symlink in place of the
-submodule, Cargo's `--config` `[patch]` for the git dependency, the path
-dependency rewritten in the copy, and the CLI built from here and run on
-the consumer's scores. It prints one line per step and never writes into
-a consumer. `docs/development.md` says how to run it.
+submodule, Cargo's `--config` `[patch]` for a git dependency with the
+copy's lock updated onto it, and the CLI built from here and run on the
+consumer's scores. It prints one line per step and never writes into a
+consumer. `docs/development.md` says how to run it.
 
 Run on this branch's HEAD, before 0.2.0, with the consumers at their
 pins at the time (Electric Pulse `d13a522`, Megablast `c644547`, M Studio the
@@ -72,6 +72,26 @@ sibling checkout; Polyfall named no revision):
 Nothing a consumer compiles against changed shape. The one addition that
 could have been felt, the `Command::Volume` variant, was not: no consumer
 matches on `Command` exhaustively.
+
+### Each release's run
+
+The script runs before every release, and each run is recorded here.
+
+| Checkout | Consumers | Result |
+|---|---|---|
+| before 0.2.0 | at their pins of the time | the table above |
+| the 0.3.0 tag (`a0f7183`) | the four at their 0.3.0 pins; BRYX not yet in the script | every step ok: [the review, §7](review-0.3.0.md#7-validation) |
+| `a1d426a`, after the review's F1 to F6 | all five at their 0.3.0 pins | every step ok. Electric Pulse: its four `make` targets and 46 gui tests. Megablast: 235 tests with `audio`, builds without. BRYX: 789 tests with `audio` (8 ignored: its live API runs), builds without. M Studio: 14 tests, clippy clean. Polyfall: 24 renders. |
+
+The third run is the first with BRYX, and the first the script could
+not have passed against a pin by mistake. Cargo ignores a `[patch]`
+whose version differs from the one in the lock, with a warning and a
+green build; the manifest here has said 0.3.0 since the tag, whose own
+manifest said 0.2.0, which is what every pin locks. The copy's lock is
+now updated onto the patch first, and a step whose log carries the
+warning fails. M Studio is patched the same way: the script used to
+rewrite a path dependency it no longer has. The two earlier runs were on
+the code the pins name, so they tested what they said either way.
 
 ## Consumer migration
 
