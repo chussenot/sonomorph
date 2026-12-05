@@ -24,6 +24,7 @@ nav:
       - Target architecture: target-architecture.md
       - Roadmap: roadmap.md
       - Design, a shared library: library-design.md
+      - Review of 0.3.0: review-0.3.0.md
 
 theme:
   name: material
