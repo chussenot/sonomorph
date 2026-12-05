@@ -4,7 +4,7 @@
 use std::fmt;
 use std::path::Path;
 
-use crate::output::{Device, Mix, OutputError};
+use crate::output::{Device, DeviceConfig, Mix, OutputError};
 
 use super::live::{live, LiveControl, LiveEvent, LivePlayer, LiveTap, QueueFull};
 use super::render::{RenderError, LIBRARY};
@@ -111,7 +111,26 @@ impl LiveOutput {
         capacity: usize,
         library: Option<&Path>,
     ) -> Result<Self, LiveOutputError> {
-        Self::open_inner(path.as_ref(), capacity, library, None).map(|(output, _)| output)
+        let config = DeviceConfig::default();
+        Self::open_inner(path.as_ref(), capacity, library, None, &config).map(|(output, _)| output)
+    }
+
+    /// As [`open`](Self::open), on the device and with the buffer
+    /// `config` asks for: a wired interface over the Bluetooth default,
+    /// a small buffer for a played instrument.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open), and [`OutputError::NoSuchDevice`] (in
+    /// [`LiveOutputError::Output`]) when no device's name contains the
+    /// one asked for.
+    pub fn open_on(
+        path: impl AsRef<Path>,
+        capacity: usize,
+        config: &DeviceConfig,
+    ) -> Result<Self, LiveOutputError> {
+        let library = Some(Path::new(LIBRARY));
+        Self::open_inner(path.as_ref(), capacity, library, None, config).map(|(output, _)| output)
     }
 
     /// As [`open`](Self::open), and a [`LiveTap`] that receives everything
@@ -127,8 +146,24 @@ impl LiveOutput {
         capacity: usize,
         tap_blocks: usize,
     ) -> Result<(Self, LiveTap), LiveOutputError> {
+        Self::open_tapped_on(path, capacity, tap_blocks, &DeviceConfig::default())
+    }
+
+    /// As [`open_tapped`](Self::open_tapped), on the device and with the
+    /// buffer `config` asks for ([`open_on`](Self::open_on)).
+    ///
+    /// # Errors
+    ///
+    /// As [`open_on`](Self::open_on).
+    pub fn open_tapped_on(
+        path: impl AsRef<Path>,
+        capacity: usize,
+        tap_blocks: usize,
+        config: &DeviceConfig,
+    ) -> Result<(Self, LiveTap), LiveOutputError> {
         let library = Some(Path::new(LIBRARY));
-        let (output, tap) = Self::open_inner(path.as_ref(), capacity, library, Some(tap_blocks))?;
+        let (output, tap) =
+            Self::open_inner(path.as_ref(), capacity, library, Some(tap_blocks), config)?;
         Ok((output, tap.expect("a tap was asked for")))
     }
 
@@ -137,9 +172,10 @@ impl LiveOutput {
         capacity: usize,
         library: Option<&Path>,
         tap_blocks: Option<usize>,
+        config: &DeviceConfig,
     ) -> Result<(Self, Option<LiveTap>), LiveOutputError> {
         let mut opened = None;
-        let device = Device::try_open(|rate| {
+        let device = Device::try_open_configured(config, |rate| {
             let studio = Studio::open_live_with(path, Some(rate), library)
                 .map_err(LiveOutputError::Score)?;
             let names = [

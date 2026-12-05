@@ -155,7 +155,28 @@ cargo run --release --example live_offline --features render-advanced -- groove.
 
 `--record` also writes what the studio rendered (`LiveOutput::open_tapped`
 and its `LiveTap`): the engine's output, not the sound card's, so a
-dropout the device made is not in it. `live_offline` plays the same
+dropout the device made is not in it.
+
+Which device, and what buffer: `LiveOutput::open_on` (and
+`open_tapped_on`) take an `output::DeviceConfig`, whose `device` is a
+part of the device's name as the host lists it (`output::device_names`)
+and whose `buffer_frames` is asked of the device; a wired interface
+over the Bluetooth default, a small buffer for a played instrument.
+`OutputError::NoSuchDevice` names a device nothing matched, and a device
+that will not take the buffer refuses the stream as any refusal is, so
+the program falls back to the default itself. The same configuration
+opens `output::Device::open_configured` and the mixers'
+`Output::open_on`.
+
+```rust
+use sonomorph::advanced::LiveOutput;
+use sonomorph::output::DeviceConfig;
+
+let mut config = DeviceConfig::default();
+config.device = Some("Scarlett".into());
+config.buffer_frames = Some(128);
+let rig = LiveOutput::open_on("rig.score", 1024, &config)?;
+``` `live_offline` plays the same
 events into a file with no device and no clock: the same music with
 every note on the grid, and the same file every time.
 
@@ -183,8 +204,7 @@ development container it was written on:
 The median and the 99th percentile are the engine; a worst block of
 milliseconds on a shared container is one preemption of the thread. The
 number to trust is the one measured on the target machine, with the
-program's own rig: the step's log on every push is where to read it. Not there yet: no choice of device or buffer
-size. Use a release build: a debug build of the studio is several times
+program's own rig: the step's log on every push is where to read it. Use a release build: a debug build of the studio is several times
 slower.
 
 To play without threads, call `Studio::note_on`, `note_off` and `set`
