@@ -157,8 +157,10 @@ impl Studio {
 }
 ```
 
-The `SonoSetSource` callback is a Rust function that locks the map,
-loads the set with `st_sfz_load` if absent, and returns its pointer. The
+The `SonoSetSource` callback is a Rust function that looks the map up
+under the library's lock, decodes it with `st_sfz_load_from` if absent
+with the lock released, and inserts it under the lock again (the first
+of two racing decodes stays), and returns its pointer. The
 `Studio` keeps the `Arc<Library>` as a field, so the pointers it handed
 to C are valid for its whole life. A `Studio` without a library behaves
 exactly as today.

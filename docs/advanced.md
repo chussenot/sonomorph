@@ -189,9 +189,12 @@ assert!(library.bytes() > 0);                        // one copy of what both pl
 
 A studio holds an `Arc` of its library, so a set it reads cannot go away
 under it; dropping the studio frees its own state and nothing of the
-library's. The library's lock is taken only when a studio opens, never on
-the block path, which reads the sets through the same pointers as ever:
-a studio in a library renders the plain studio's samples, bit for bit.
+library's. The library's lock is taken only when a studio opens, to look
+a map up and to put its decoded set in, never across the decode itself
+and never on the block path, which reads the sets through the same
+pointers as ever: a studio in a library renders the plain studio's
+samples, bit for bit. Two threads warming decode at the same time, and
+`bytes` and `maps` answer while a decode runs.
 
 The same library can read everything from bytes the program hands it. A
 build script asks `Score::inputs` and `Score::samples` for every file a

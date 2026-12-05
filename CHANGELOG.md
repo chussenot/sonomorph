@@ -9,6 +9,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Changed
 
+- `advanced::Library` decodes a map outside its lock: the lock is taken
+  to look a map up and to insert the decoded set, not across the decode
+  (hundreds of milliseconds a map). Two threads that warm decode at the
+  same time, and `bytes` and `maps` answer while a decode runs; two
+  threads decoding one map at once both finish and the first set in is
+  kept, so studios still share one copy. Nothing visible changes for a
+  program on one thread.
 - `output::Device` (and so `chip8::Output`, `advanced::Output` and
   `advanced::LiveOutput`) keeps its commands in a bounded queue of
   `output::COMMAND_QUEUE` (1,024) places instead of an unbounded channel.
