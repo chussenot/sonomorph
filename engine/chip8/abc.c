@@ -646,54 +646,58 @@ typedef struct {
     int key_accidentals[7]; /* per-note accidentals from key: -1=flat, 0=natural, 1=sharp */
 } AbcHeader;
 
+/* SONOMORPH: the key as ABC writes it: a tonic (a letter, then `#` or `b`),
+ * then a mode, of which the first three letters count, in any case (`m`
+ * alone is minor; none is major). The fork read the letter only, counted
+ * any `m` in the field as minor and took a flat for one fifth, so that
+ * `K:Bb` was four sharps, `K:C#` none and `K:Amix` a minor key. A field
+ * with no tonic (`none`, `HP`) has no signature. */
 static void parse_key_sig(const char *key_str, AbcHeader *h)
 {
+    /* Order of sharps: F C G D A E B; of flats: B E A D G C F
+     * (note indices: C=0 ... B=6). */
+    static const int sharp_order[7] = { 3, 0, 4, 1, 5, 2, 6 };
+    static const int flat_order[7]  = { 6, 2, 5, 1, 4, 0, 3 };
+    /* Sharps of the major key on each letter, A to G (negative: flats). */
+    static const int major_sharps[7] = { 3, 5, 0, 2, 4, -1, 1 };
+    /* Sharps a mode has more than the major key on the same tonic. */
+    static const struct { const char *name; int sharps; } modes[] = {
+        { "maj", 0 }, { "ion", 0 }, { "lyd", 1 }, { "mix", -1 }, { "dor", -2 },
+        { "min", -3 }, { "aeo", -3 }, { "m", -3 }, { "phr", -4 }, { "loc", -5 },
+    };
+
     memset(h->key_accidentals, 0, sizeof(h->key_accidentals));
+    h->key_sharps = 0;
 
-    /* Simple key parsing: major keys and Dm */
-    char base = key_str[0];
-    int is_minor = (strstr(key_str, "m") != NULL || strstr(key_str, "min") != NULL);
+    const char *p = key_str;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p < 'A' || *p > 'G') return;
+    int nsharps = major_sharps[*p - 'A'];
+    p++;
+    if (*p == '#') { nsharps += 7; p++; }
+    else if (*p == 'b') { nsharps -= 7; p++; }
+    while (*p == ' ' || *p == '\t') p++;
 
-    /* Determine number of sharps/flats from key */
-    /* Order of sharps: F C G D A E B */
-    /* Order of flats:  B E A D G C F */
-    static const int sharp_order[7] = { 3, 0, 4, 1, 5, 2, 6 }; /* F,C,G,D,A,E,B note indices */
-    static const int flat_order[7]  = { 6, 2, 5, 1, 4, 0, 3 }; /* B,E,A,D,G,C,F */
-
-    /* Map base note to number of sharps in major key (C=0, G=1, D=2...) */
-    int nsharps = 0;
-    switch (base) {
-        case 'C': nsharps = 0; break;
-        case 'G': nsharps = 1; break;
-        case 'D': nsharps = 2; break;
-        case 'A': nsharps = 3; break;
-        case 'E': nsharps = 4; break;
-        case 'B': nsharps = 5; break;
-        case 'F':
-            /* Check for F# */
-            if (key_str[1] == '#') nsharps = 6;
-            else nsharps = -1; /* F major = 1 flat */
+    char mode[4] = { 0 };
+    for (int i = 0; i < 3 && isalpha((unsigned char)p[i]); i++)
+        mode[i] = (char)tolower((unsigned char)p[i]);
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        if (strcmp(mode, modes[i].name) == 0) {
+            nsharps += modes[i].sharps;
             break;
-        default: nsharps = 0;
+        }
     }
 
-    /* Minor keys: relative minor is 3 semitones below major,
-       which means 3 fewer sharps */
-    if (is_minor) nsharps -= 3;
-
-    /* Check for explicit flats/sharps after note name */
-    if (key_str[1] == 'b' && key_str[1] != '\0') nsharps -= 1; /* e.g. Bb major */
-
+    /* Past seven the signature needs double accidentals, which the notes
+     * of a key cannot carry here: such a key keeps seven. */
+    if (nsharps > 7) nsharps = 7;
+    if (nsharps < -7) nsharps = -7;
     h->key_sharps = nsharps;
 
-    if (nsharps > 0) {
-        for (int i = 0; i < nsharps && i < 7; i++)
-            h->key_accidentals[sharp_order[i]] = 1;
-    } else if (nsharps < 0) {
-        int nflats = -nsharps;
-        for (int i = 0; i < nflats && i < 7; i++)
-            h->key_accidentals[flat_order[i]] = -1;
-    }
+    for (int i = 0; i < nsharps; i++)
+        h->key_accidentals[sharp_order[i]] = 1;
+    for (int i = 0; i < -nsharps; i++)
+        h->key_accidentals[flat_order[i]] = -1;
 }
 
 /* ─── Parse a single ABC note from text ──────────────────────── */

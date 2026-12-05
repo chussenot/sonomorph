@@ -173,3 +173,74 @@ fn the_8_bit_render_refuses_what_the_16_bit_one_does() {
         Err(RenderError::SampleRate(0))
     ));
 }
+
+/// The notes C D E F G A B, written without accidentals under `key`, as
+/// MIDI numbers.
+fn naturals_in(key: &str) -> Vec<i32> {
+    let dir = std::env::temp_dir().join(format!(
+        "sonomorph-key-{}-{}",
+        std::process::id(),
+        key.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("key.abc");
+    let score = format!(
+        "X:1\nM:4/4\nL:1/16\nQ:1/4=120\nK:{key}\n\
+         %%instrument tone wave=square amp=50\nV:tone instrument=tone\n| C D E F G A B z |\n"
+    );
+    std::fs::write(&path, score).unwrap();
+    let song = Song::load(&path).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    song.voices[0].steps[..7]
+        .iter()
+        .map(|hz| (69.0 + 12.0 * (hz / 440.0).log2()).round() as i32)
+        .collect()
+}
+
+#[test]
+fn a_key_gives_each_letter_its_accidental() {
+    // The key as written, the letters it sharpens, the letters it flattens.
+    let keys = [
+        ("C", "", ""),
+        ("G", "F", ""),
+        ("D", "FC", ""),
+        ("F#", "FCGDAE", ""),
+        ("C#", "FCGDAEB", ""),
+        ("F", "", "B"),
+        ("Bb", "", "BE"),
+        ("Eb", "", "BEA"),
+        ("Ab", "", "BEAD"),
+        ("Cb", "", "BEADGCF"),
+        // Minor keys, however the mode is written.
+        ("Am", "", ""),
+        ("Dm", "", "B"),
+        ("D min", "", "B"),
+        ("DMinor", "", "B"),
+        ("F#m", "FCG", ""),
+        ("Cm", "", "BEA"),
+        ("Bbm", "", "BEADG"),
+        // The other modes: `m` inside a name is not minor.
+        ("Gmaj", "F", ""),
+        ("A major", "FCG", ""),
+        ("Amix", "FC", ""),
+        ("Ddor", "", ""),
+        ("E phr", "", ""),
+        ("Flyd", "", ""),
+        ("Bloc", "", ""),
+        ("Gdor", "", "B"),
+        // No tonic: no signature.
+        ("none", "", ""),
+    ];
+    let letters = "CDEFGAB";
+    let natural = [60, 62, 64, 65, 67, 69, 71];
+    for (key, sharps, flats) in keys {
+        let expected: Vec<i32> = letters
+            .chars()
+            .zip(natural)
+            .map(|(letter, note)| {
+                note + i32::from(sharps.contains(letter)) - i32::from(flats.contains(letter))
+            })
+            .collect();
+        assert_eq!(naturals_in(key), expected, "K:{key}");
+    }
+}

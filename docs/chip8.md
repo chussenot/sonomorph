@@ -39,6 +39,11 @@ A score is an ABC file (header fields `X:`, `T:`, `M:`, `L:`, `Q:`, `K:`),
 plus `%%` directives that set up instruments, effect buses and the mix.
 Every note is quantized to sixteenth-note steps.
 
+`K:` is a tonic and, optionally, a mode: `K:Bb`, `K:F#m`, `K:D dor`. Of
+the mode, the first three letters count, in any case (`maj`, `min`,
+`mix`, `dor`, `phr`, `lyd`, `loc`, `ion`, `aeo`); `m` alone is minor and
+no mode is major. A note written without an accidental takes the key's.
+
 ```abc
 X:1
 T:fanfare
