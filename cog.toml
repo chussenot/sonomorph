@@ -10,8 +10,14 @@ branch_whitelist = []
 pre = "alpha.*"
 skip_ci = "[skip ci]"
 skip_untracked = false
+# The tag, Cargo.toml and the CHANGELOG name one version: the hooks set
+# the manifest and the lock, stamp the CHANGELOG, then check all three
+# before cog commits and tags. Tag 0.3.0 was cut without the first two.
 pre_bump_hooks = [
+    "sed -i \"0,/^version = /s/^version = .*/version = \\\"{{version}}\\\"/\" Cargo.toml",
+    "cargo update --workspace --offline",
     "sed -i \"s/^## \\[Unreleased\\]/## [Unreleased]\\n\\n## [{{version}}] - $(date +%F)/\" CHANGELOG.md",
+    "sh scripts/check-release.sh {{version}}",
 ]
 post_bump_hooks = []
 pre_package_bump_hooks = []

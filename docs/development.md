@@ -115,3 +115,26 @@ Rules for a page:
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org),
 with the subsystem as scope: `feat(advanced): ...`, `fix(chip8): ...`.
+
+## Releases
+
+A release is a tag on `main` whose name is the version in `Cargo.toml`
+and the heading of a section in `CHANGELOG.md`. `cog bump` (cocogitto,
+in `mise.toml`) keeps the three together: its hooks in `cog.toml` set
+the manifest's version, refresh the lock, stamp the CHANGELOG's
+Unreleased section with the version and the date, and run
+`scripts/check-release.sh` before cog commits and tags.
+
+```sh
+sh scripts/check-consumers.sh     # every consumer against the candidate; record the run in the roadmap
+cog bump --minor                  # or --patch; --auto reads the commits
+git push --follow-tags
+```
+
+CI's `release` job runs the check again on the tag, and refuses a tag
+whose commit is not on `main`. Without cog, do the same by hand: set the
+version in `Cargo.toml`, `cargo update --workspace`, turn the Unreleased
+heading into `## [X.Y.Z] - <date>` and open a new Unreleased above it,
+commit as `chore(version): X.Y.Z`, tag, and run
+`sh scripts/check-release.sh` before pushing. [Compatibility](compatibility.md)
+says what a minor and a patch release may change.
