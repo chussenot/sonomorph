@@ -1,0 +1,26 @@
+# Studio probe: `trim <target> gain=<dB>` adds to a declared level. Four
+# sines, one a beat, alike but for their trims: `plain` as declared,
+# `quiet` trimmed -6 dB, `grouped` on a bus trimmed -12 dB, `twice` trimmed
+# -3 dB and -3 dB. The master is declared 40 dB down and trimmed back up.
+# 120 BPM: a beat is 0.5 s. `main` is declared first: an instrument
+# without `bus=` plays on the first bus, whichever it is.
+score 1
+tempo 0 120
+length 8
+tail 0.5
+bus main
+master gain=-40
+trim master gain=40
+inst plain synth wave=sine attack=0.01 decay=0 sustain=1 release=0.03
+inst quiet synth wave=sine attack=0.01 decay=0 sustain=1 release=0.03
+trim quiet gain=-6
+bus group
+inst grouped synth bus=group wave=sine attack=0.01 decay=0 sustain=1 release=0.03
+trim group gain=-12
+inst twice synth wave=sine attack=0.01 decay=0 sustain=1 release=0.03
+trim twice gain=-3
+trim twice gain=-3
+note 0 1 plain A4 100
+note 2 1 quiet A4 100
+note 4 1 grouped A4 100
+note 6 1 twice A4 100

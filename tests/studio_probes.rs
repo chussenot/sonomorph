@@ -278,3 +278,28 @@ fn the_drum_machine_sounds_like_its_parts() {
     let between = db(rms(&span(&x, 2.7, 2.95, None)));
     assert!(between < -45.0, "{between:.1} dB before the bass");
 }
+
+#[test]
+fn a_trim_adds_to_a_declared_gain() {
+    let x = probe("studio_trim");
+    // Four sines a beat apart, each measured over its steady middle.
+    let level = |beat: f64| db(rms(&span(&x, beat + 0.1, beat + 0.4, None)));
+    let plain = level(0.0);
+    // The master is declared 40 dB down and trimmed back up: an untrimmed
+    // sine is well above -40 dBFS.
+    assert!(
+        plain > -30.0,
+        "plain: {plain:.1} dBFS, as if the master trim were ignored"
+    );
+    for (beat, trim, what) in [
+        (1.0, -6.0, "an instrument trimmed -6"),
+        (2.0, -12.0, "a bus trimmed -12"),
+        (3.0, -6.0, "an instrument trimmed -3 twice"),
+    ] {
+        let got = level(beat) - plain;
+        assert!(
+            (got - trim).abs() < 0.2,
+            "{what}: {got:+.2} dB against plain"
+        );
+    }
+}

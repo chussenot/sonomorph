@@ -749,6 +749,31 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         if (r.b1 < r.b0) return fail(s, file, ln, "ramp ends before it starts", NULL);
         return add_ramp(s, r);
     }
+
+    /* SONOMORPH: `trim <target> gain=<dB>` adds to the static gain of an
+     * instrument, a bus, an aux or the master declared earlier, so a cue
+     * can set a level a shared file declared without a held ramp or a
+     * second declaration. Several trims add up. Parse time only: the
+     * render reads the summed gain as it always has. */
+    if (!strcmp(cmd, "trim")) {
+        if (nt < 3) return fail(s, file, ln, "trim <target> gain=<dB>", NULL);
+        float *gain_db;
+        int index;
+        if (!strcmp(tok[1], "master")) gain_db = &s->master_gain_db;
+        else if ((index = find_inst(s, tok[1])) >= 0) gain_db = &s->inst[index].gain_db;
+        else if ((index = find_bus(s, tok[1])) >= 0) gain_db = &s->bus[index].gain_db;
+        else if ((index = find_aux(s, tok[1])) >= 0) gain_db = &s->aux[index].gain_db;
+        else return fail(s, file, ln, "unknown trim target (declare it first)", tok[1]);
+        for (int i = 2; i < nt; i++) {
+            char *eq = strchr(tok[i], '=');
+            if (!eq) return fail(s, file, ln, "expected key=value", tok[i]);
+            *eq = 0;
+            const char *k = tok[i], *v = eq + 1;
+            if (!strcmp(k, "gain")) *gain_db += (float)atof(v);
+            else return fail(s, file, ln, "unknown trim key", k);
+        }
+        return 0;
+    }
     return fail(s, file, ln, "unknown line", cmd);
 }
 
