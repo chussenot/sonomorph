@@ -60,7 +60,11 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, SupportedBufferSize};
 
 /// Why the device could not be opened. A program should carry on silent.
+///
+/// Open to growth: a minor release may add a variant, so a `match` on it
+/// needs a wildcard arm (see `docs/compatibility.md`).
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum OutputError {
     /// The host has no output device (a headless machine).
     NoDevice,

@@ -7,7 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+A minor version, 0.4.0, not a patch: the `non_exhaustive` attributes
+below are a compile-time change for a program that matches one of those
+enums without a wildcard arm (no consumer does), and in 0.x that is what
+a minor release may do.
+
 ### Changed
+
+- `chip8::RenderError`, `advanced::RenderError`, `output::OutputError`,
+  `advanced::LiveOutputError` and `advanced::LiveEvent` are
+  `#[non_exhaustive]`: a minor release may add a variant, and a `match`
+  on one outside this crate needs a wildcard arm. `Command` and
+  `advanced::Clip` stay exhaustive on purpose: BRYX matches `Command`
+  and both BRYX and Megablast match `Clip`, and want the compiler to say
+  when a variant is added. The compatibility page has the tiers.
+- The rustdoc, the README and the docs no longer call the advanced
+  engine "in development": three programs ship it, and what they name
+  is stable.
 
 - `advanced::Library` decodes a map outside its lock: the lock is taken
   to look a map up and to insert the decoded set, not across the decode
@@ -29,6 +45,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- `docs/compatibility.md`: what a program may rely on at 0.x (the
+  stable, open, exhaustive and internal tiers, on the Rust and the C
+  side), that a score renders the same bytes on every release, what a
+  minor and a patch release may change, and what a release is.
+- `scripts/check-release.sh` and CI's `release` job: a tag's name is
+  `Cargo.toml`'s version and a CHANGELOG section, and its commit is on
+  `main`. `cog bump` now sets the manifest and the lock and runs the
+  check before it tags; tag 0.3.0 points at a commit whose manifest
+  says 0.2.0, which is what every consumer's lock records for it.
 - `scripts/check-consumers.sh` covers BRYX (`--bryx`, or the checkout
   found next to this one): `cargo test` with its `audio` feature and
   `cargo build` without, the git dependency patched to the checkout, as

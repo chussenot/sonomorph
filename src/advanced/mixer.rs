@@ -17,6 +17,11 @@ use crate::mix::{sample_at, Command, MixerConfig};
 use super::stream::QoaPlayer;
 
 /// What a sound is made of: embedded bytes, read in place.
+///
+/// Deliberately exhaustive: Megablast and BRYX match on it to size and
+/// check their cues, and want the compiler to say so when a kind is
+/// added. A new variant is a migration line in the CHANGELOG (see
+/// `docs/compatibility.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clip {
     /// Mono 8-bit mu-law at [`MixerConfig::sample_rate`]: an effect,

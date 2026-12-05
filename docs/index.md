@@ -52,7 +52,8 @@ flowchart LR
 | `sonomorph::chip8` | 8-bit style: square, pulse, triangle and noise voices, FX buses, a small reverb | ABC notation (`.abc`) | mu-law, mono |
 | `sonomorph::advanced` | A sampled orchestra and an analog-style synth, through buses, reverbs and a limiter | `.score` files | QOA, stereo (music); mu-law (effects) |
 
-The advanced engine is in development: its API may still change.
+Both engines are shipped by the programs that drove them; what a
+program names is stable ([Compatibility](compatibility.md)).
 
 ## Where to read next
 

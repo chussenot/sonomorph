@@ -46,7 +46,11 @@ mod ffi {
 }
 
 /// Why a score did not render.
+///
+/// Open to growth: a minor release may add a variant, so a `match` on it
+/// needs a wildcard arm (see `docs/compatibility.md`).
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum RenderError {
     /// The sample rate does not fit the engine's `int`.
     SampleRate(u32),

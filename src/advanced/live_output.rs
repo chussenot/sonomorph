@@ -24,7 +24,11 @@ impl Mix for LivePlayer {
 }
 
 /// Why a rig is not playing.
+///
+/// Open to growth: a minor release may add a variant, so a `match` on it
+/// needs a wildcard arm (see `docs/compatibility.md`).
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum LiveOutputError {
     /// There is no device, or it refused. A program can carry on silent,
     /// or render the rig itself with [`live`].

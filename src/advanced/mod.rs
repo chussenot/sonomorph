@@ -1,6 +1,7 @@
 //! The advanced engine: orchestral and synthesized scores rendered by the
-//! studio, stored as QOA, streamed by a mixer. **In development** on the
-//! `advanced` branch.
+//! studio, stored as QOA, streamed by a mixer. M Studio, Megablast and
+//! BRYX ship it; what they name is stable (`docs/compatibility.md`), and
+//! the studio's renders are held by fingerprint tests.
 //!
 //! The pipeline has the same two halves as [`chip8`](crate::chip8):
 //!

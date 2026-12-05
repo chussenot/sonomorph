@@ -15,6 +15,11 @@ pub(crate) mod engine;
 use crate::chip8::mulaw;
 
 /// What a program asks the mixer to do.
+///
+/// Deliberately exhaustive: BRYX matches every variant to retag a cue
+/// with its soundtrack, and wants the compiler to say so when one is
+/// added, as it did for `Volume`. A new variant is a migration line in
+/// the CHANGELOG (see `docs/compatibility.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Command<S> {
     /// A one-shot sound.
