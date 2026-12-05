@@ -7,8 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+### Changed
+
+- `output::Device` (and so `chip8::Output`, `advanced::Output` and
+  `advanced::LiveOutput`) keeps its commands in a bounded queue of
+  `output::COMMAND_QUEUE` (1,024) places instead of an unbounded channel.
+  Measured, the unbounded channel freed a block on the audio thread every
+  31 commands; the bounded one never touches the heap on either side, and
+  the callback's scratch buffer is reserved when the device opens rather
+  than grown in the first callback. The one change in behaviour: a
+  program that sends more than 1,024 commands between two buffers loses
+  the overflow, where before it queued without limit. `send` keeps its
+  signature and never blocks. No consumer sends at that rate.
+
 ### Added
 
+- `output::Device::try_send`, which hands a refused command back to the
+  caller, `output::Device::dropped`, the count of commands a full queue
+  refused, and `output::COMMAND_QUEUE`.
 - `docs/review-0.3.0.md`: the architecture review of 0.3.0 against its
   five consumers, with the findings (the device's command channel frees
   on the audio thread; the library decodes under its lock; no measured

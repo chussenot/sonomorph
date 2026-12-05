@@ -53,10 +53,11 @@
 //! ```
 
 use std::fmt;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample};
+use cpal::{FromSample, SampleFormat, SizedSample, SupportedBufferSize};
 
 /// Why the device could not be opened. A program should carry on silent.
 #[derive(Debug)]
@@ -105,16 +106,39 @@ pub trait Mix: Send + 'static {
 
 /// An open stream and the way to its mix: the default output device,
 /// playing until this is dropped.
+///
+/// Commands wait in a queue of [`COMMAND_QUEUE`] places that the callback
+/// drains before every buffer. The queue is allocated when the device is
+/// opened and never again: neither side of it touches the heap, so the
+/// callback keeps the contract [`Mix`] states. A program that fills it
+/// between two buffers loses the overflow and learns of it from
+/// [`dropped`](Self::dropped).
 pub struct Device<C> {
     // Dropping the stream stops the sound; it lives as long as `Device`.
     // `None`: a silent device ([`Device::open_or_silent`]).
     _stream: Option<cpal::Stream>,
-    commands: Sender<C>,
+    commands: SyncSender<C>,
+    /// Commands a full queue refused.
+    dropped: AtomicU64,
     sample_rate: u32,
 }
 
+/// How many commands wait between two buffers before [`Device::send`]
+/// drops one: a few seconds of any program's traffic at the rate a game
+/// loop or a sequencer sends.
+pub const COMMAND_QUEUE: usize = 1024;
+
 /// The rate a silent device reports: the studio's default.
 const SILENT_RATE: u32 = 48_000;
+
+/// Frames of scratch reserved at open where the device does not say how
+/// large its buffers get, and the floor where it does.
+const RESERVE_FRAMES: usize = 16_384;
+
+/// The most frames reserved at open on a device's word: past this, an
+/// unusually large buffer costs one late allocation instead of memory
+/// held for a size that never comes.
+const MAX_RESERVE_FRAMES: usize = 65_536;
 
 impl<C> fmt::Debug for Device<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -162,10 +186,12 @@ impl<C: Send + 'static> Device<C> {
 
     /// A device with no stream: commands go nowhere.
     fn silent() -> Self {
-        let (commands, _unread) = std::sync::mpsc::channel();
+        // The receiver is dropped here: every send sees a closed queue.
+        let (commands, _unread) = std::sync::mpsc::sync_channel(1);
         Self {
             _stream: None,
             commands,
+            dropped: AtomicU64::new(0),
             sample_rate: SILENT_RATE,
         }
     }
@@ -194,14 +220,20 @@ impl<C: Send + 'static> Device<C> {
             .default_output_config()
             .map_err(|e| OutputError::Device(e.to_string()))?;
         let config = supported.config();
-        let (commands, inbox) = std::sync::mpsc::channel();
+        let frames = match *supported.buffer_size() {
+            SupportedBufferSize::Range { max, .. } => {
+                (max as usize).clamp(RESERVE_FRAMES, MAX_RESERVE_FRAMES)
+            }
+            SupportedBufferSize::Unknown => RESERVE_FRAMES,
+        };
+        let (commands, inbox) = std::sync::mpsc::sync_channel(COMMAND_QUEUE);
         let mixer = make(config.sample_rate)?;
-        let channels = usize::from(config.channels);
+        let callback = Callback::new(mixer, inbox, usize::from(config.channels), frames);
         let stream = match supported.sample_format() {
-            SampleFormat::F32 => build::<f32, M>(&device, &config, mixer, inbox, channels),
-            SampleFormat::I16 => build::<i16, M>(&device, &config, mixer, inbox, channels),
-            SampleFormat::U16 => build::<u16, M>(&device, &config, mixer, inbox, channels),
-            SampleFormat::I32 => build::<i32, M>(&device, &config, mixer, inbox, channels),
+            SampleFormat::F32 => build::<f32, M>(&device, &config, callback),
+            SampleFormat::I16 => build::<i16, M>(&device, &config, callback),
+            SampleFormat::U16 => build::<u16, M>(&device, &config, callback),
+            SampleFormat::I32 => build::<i32, M>(&device, &config, callback),
             other => return Err(OutputError::UnsupportedFormat(other.to_string()).into()),
         }?;
         stream
@@ -210,15 +242,45 @@ impl<C: Send + 'static> Device<C> {
         Ok::<Self, E>(Self {
             _stream: Some(stream),
             commands,
+            dropped: AtomicU64::new(0),
             sample_rate: config.sample_rate,
         })
     }
 
     /// Hands a command to the mix; it applies at the start of the next
     /// buffer. Never blocks. If the stream has died the command is
-    /// dropped and the program goes on silent.
+    /// dropped and the program goes on silent; if the queue is full
+    /// ([`COMMAND_QUEUE`] commands sent since the last buffer) the
+    /// command is dropped and counted in [`dropped`](Self::dropped).
     pub fn send(&self, command: C) {
-        let _ = self.commands.send(command);
+        let _ = self.try_send(command);
+    }
+
+    /// As [`send`](Self::send), but a command the full queue refuses
+    /// comes back to the caller, who may hold it for the next buffer. It
+    /// is counted in [`dropped`](Self::dropped) all the same. A dead
+    /// stream swallows the command and answers `Ok`, as `send` does: there
+    /// is nothing to wait for.
+    ///
+    /// # Errors
+    ///
+    /// The command itself, when the queue has no room.
+    pub fn try_send(&self, command: C) -> Result<(), C> {
+        match self.commands.try_send(command) {
+            Ok(()) | Err(TrySendError::Disconnected(_)) => Ok(()),
+            Err(TrySendError::Full(command)) => {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                Err(command)
+            }
+        }
+    }
+
+    /// How many commands the full queue has refused since the device was
+    /// opened. Zero in any program that sends at the rate it plays; a
+    /// count that grows says the program sends in bursts larger than
+    /// [`COMMAND_QUEUE`], or sends to a stream that has stopped draining.
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
     }
 
     /// The device's rate, in Hz: the rate the mix was built for. A silent
@@ -231,31 +293,118 @@ impl<C: Send + 'static> Device<C> {
 fn build<T, M>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
-    mut mixer: M,
-    inbox: Receiver<M::Command>,
-    channels: usize,
+    mut callback: Callback<M>,
 ) -> Result<cpal::Stream, OutputError>
 where
     T: SizedSample + FromSample<f32>,
     M: Mix,
 {
-    let mut scratch: Vec<f32> = Vec::new();
     device
         .build_output_stream(
             config,
-            move |data: &mut [T], _| {
-                while let Ok(command) = inbox.try_recv() {
-                    mixer.apply(command);
-                }
-                // Grows once to the device's buffer size, then never again.
-                scratch.resize(data.len(), 0.0);
-                mixer.render(&mut scratch, channels);
-                for (out, &s) in data.iter_mut().zip(&scratch) {
-                    *out = T::from_sample(s);
-                }
-            },
+            move |data: &mut [T], _| callback.run(data),
             |err| eprintln!("sonomorph: stream error: {err}"),
             None,
         )
         .map_err(|e| OutputError::Device(e.to_string()))
+}
+
+/// The callback's work, with no device around it: drain the queue, render,
+/// convert. It is public only so that `tests/no_alloc.rs` can run the
+/// audio thread's step under a counting allocator; it is not part of the
+/// crate's API and may change without notice.
+#[doc(hidden)]
+pub struct Callback<M: Mix> {
+    mix: M,
+    inbox: Receiver<M::Command>,
+    scratch: Vec<f32>,
+    channels: usize,
+}
+
+impl<M: Mix> Callback<M> {
+    /// Reserves scratch for `frames` of `channels` before the stream
+    /// starts, so the first buffer allocates nothing.
+    #[doc(hidden)]
+    pub fn new(mix: M, inbox: Receiver<M::Command>, channels: usize, frames: usize) -> Self {
+        Self {
+            mix,
+            inbox,
+            scratch: vec![0.0; frames * channels],
+            channels,
+        }
+    }
+
+    /// One buffer: every command sent since the last, then the render,
+    /// then the conversion into the device's format. Allocates only if
+    /// `data` is larger than what `new` reserved, which the device's
+    /// reported range should rule out.
+    #[doc(hidden)]
+    pub fn run<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
+        while let Ok(command) = self.inbox.try_recv() {
+            self.mix.apply(command);
+        }
+        if self.scratch.len() < data.len() {
+            self.scratch.resize(data.len(), 0.0);
+        }
+        let scratch = &mut self.scratch[..data.len()];
+        self.mix.render(scratch, self.channels);
+        for (out, &s) in data.iter_mut().zip(scratch.iter()) {
+            *out = T::from_sample(s);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detached(queue: usize) -> (Device<u32>, Receiver<u32>) {
+        let (commands, inbox) = std::sync::mpsc::sync_channel(queue);
+        let device = Device {
+            _stream: None,
+            commands,
+            dropped: AtomicU64::new(0),
+            sample_rate: SILENT_RATE,
+        };
+        (device, inbox)
+    }
+
+    #[test]
+    fn a_full_queue_refuses_and_counts_without_blocking() {
+        let (device, inbox) = detached(2);
+        device.send(1);
+        device.send(2);
+        device.send(3);
+        assert_eq!(device.dropped(), 1, "the third found no room");
+        assert_eq!(
+            device.try_send(4),
+            Err(4),
+            "the caller keeps a refused command"
+        );
+        assert_eq!(device.dropped(), 2);
+        assert_eq!(inbox.try_recv(), Ok(1));
+        assert_eq!(device.try_send(4), Ok(()), "a drained place takes the next");
+        assert_eq!(inbox.try_recv(), Ok(2));
+        assert_eq!(inbox.try_recv(), Ok(4));
+        assert_eq!(device.dropped(), 2, "a delivered command is not counted");
+    }
+
+    #[test]
+    fn a_dead_stream_swallows_commands_without_counting_them() {
+        let (device, inbox) = detached(2);
+        drop(inbox);
+        device.send(1);
+        assert_eq!(device.try_send(2), Ok(()));
+        assert_eq!(device.dropped(), 0, "nothing was refused for want of room");
+    }
+
+    #[test]
+    fn the_silent_device_takes_commands_and_counts_none() {
+        let device = Device::<u32>::silent();
+        for i in 0..(COMMAND_QUEUE as u32 + 8) {
+            device.send(i);
+        }
+        assert!(device.is_silent());
+        assert_eq!(device.dropped(), 0);
+    }
 }
