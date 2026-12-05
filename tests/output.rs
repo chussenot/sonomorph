@@ -4,7 +4,7 @@
 
 use sonomorph::advanced;
 use sonomorph::chip8::{self, Command, MixerConfig};
-use sonomorph::output::{Device, Mix, OutputError};
+use sonomorph::output::{device_names, Device, DeviceConfig, Mix, OutputError};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Cue {
@@ -159,4 +159,50 @@ fn a_program_that_must_run_anywhere_opens_or_goes_silent() {
     let output = advanced::Output::<Cue>::open_or_silent(MixerConfig::default());
     assert_eq!(output.is_silent(), device.is_silent());
     output.send(Command::CutHeld);
+}
+
+#[test]
+fn a_device_no_host_lists_is_named_in_the_refusal() {
+    let names = device_names();
+    let mut config = DeviceConfig::default();
+    config.device = Some("no such device, surely".into());
+    assert!(!names.iter().any(|n| n.contains("no such device")));
+    match Device::<Msg>::open_configured(&config, Band::new) {
+        Err(OutputError::NoSuchDevice(name)) => assert_eq!(name, "no such device, surely"),
+        other => panic!("{other:?}"),
+    }
+    // And the same through every wrapper.
+    assert!(matches!(
+        chip8::Output::<Cue>::open_on(MixerConfig::default(), &config),
+        Err(OutputError::NoSuchDevice(_))
+    ));
+    assert!(matches!(
+        advanced::Output::<Cue>::open_on(MixerConfig::default(), &config),
+        Err(OutputError::NoSuchDevice(_))
+    ));
+}
+
+#[test]
+fn a_named_device_and_a_buffer_open_or_say_why_not() {
+    // The first device the host lists, under its own name, with a small
+    // buffer: on a machine with sound it opens; without one the refusal
+    // names the reason. (A listed device can open where the default does
+    // not: a container with ALSA's `null` device and no default.)
+    let mut config = DeviceConfig::default();
+    config.device = device_names().first().cloned();
+    config.buffer_frames = Some(256);
+    match Device::<Msg>::open_configured(&config, Band::new) {
+        Ok(device) => {
+            assert!(device.sample_rate() > 0);
+            device.send(Msg::Gain(0.2));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert_eq!(device.dropped(), 0);
+        }
+        Err(OutputError::NoDevice) => assert!(config.device.is_none(), "nothing listed"),
+        // A device that will not take 256 frames says so and the program
+        // falls back to the default; a device that is there but refuses
+        // says the same to `open`.
+        Err(OutputError::Device(why)) => eprintln!("the device refused: {why}"),
+        Err(other) => panic!("{other:?}"),
+    }
 }

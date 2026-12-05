@@ -29,6 +29,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- A choice of output device and buffer: `output::DeviceConfig` (a part
+  of the device's name as the host lists it, and the frames a buffer;
+  `#[non_exhaustive]`, with `Default`), `output::device_names`,
+  `output::Device::{open_configured, try_open_configured}`,
+  `advanced::LiveOutput::{open_on, open_tapped_on}`, and `open_on` on
+  `chip8::Output` and `advanced::Output`. `OutputError::NoSuchDevice`
+  names a device nothing matched. `open` and `try_open` are the default
+  configuration; the silent fallback is as it was.
 - `advanced::Studio::active_voices`: the voices sounding now, releases
   included, out of the studio's 256, counted over a fixed array with no
   allocation, so a program sees the load of the next block coming

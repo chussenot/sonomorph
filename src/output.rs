@@ -57,13 +57,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample, SupportedBufferSize};
+use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, SupportedBufferSize};
 
 /// Why the device could not be opened. A program should carry on silent.
 #[derive(Debug)]
 pub enum OutputError {
     /// The host has no output device (a headless machine).
     NoDevice,
+    /// No output device's name contains the name asked for
+    /// ([`DeviceConfig::device`]); [`device_names`] lists them.
+    NoSuchDevice(String),
     /// The device's sample format is one the mixer does not write.
     UnsupportedFormat(String),
     /// The device refused: its configuration, the stream or playback.
@@ -74,6 +77,7 @@ impl fmt::Display for OutputError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoDevice => f.write_str("no audio output device"),
+            Self::NoSuchDevice(name) => write!(f, "no audio output device named {name:?}"),
             Self::UnsupportedFormat(format) => write!(f, "unsupported sample format {format}"),
             Self::Device(err) => f.write_str(err),
         }
@@ -102,6 +106,47 @@ pub trait Mix: Send + 'static {
     /// buffer, overwriting it. Samples are nominal -1 to 1; the device
     /// converts to its own format.
     fn render(&mut self, out: &mut [f32], channels: usize);
+}
+
+/// Which output device to open, and with what buffer. The default asks
+/// for the host's default device at its default buffer, which is what
+/// [`Device::open`] does.
+///
+/// ```no_run
+/// use sonomorph::output::DeviceConfig;
+///
+/// let mut config = DeviceConfig::default();
+/// config.device = Some("Scarlett".into()); // a part of the name, as the host lists it
+/// config.buffer_frames = Some(128);        // asked of the device; it may refuse
+/// ```
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DeviceConfig {
+    /// A part of the device's name, as the host lists it
+    /// ([`device_names`]), matched without regard to case; the first
+    /// device whose name contains it is opened. `None`: the default
+    /// device.
+    pub device: Option<String>,
+    /// Frames a buffer, asked of the device. `None`: the device's own
+    /// default. A device that cannot give what is asked refuses the
+    /// stream ([`OutputError::Device`]): the program falls back to the
+    /// default itself.
+    pub buffer_frames: Option<u32>,
+}
+
+/// The names of the host's output devices, as [`DeviceConfig::device`]
+/// matches them, in the host's order. Empty where there is none, or the
+/// host cannot list them.
+pub fn device_names() -> Vec<String> {
+    cpal::default_host()
+        .output_devices()
+        .map(|devices| {
+            devices
+                .filter_map(|d| d.description().ok())
+                .map(|d| d.name().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// An open stream and the way to its mix: the default output device,
@@ -162,7 +207,24 @@ impl<C: Send + 'static> Device<C> {
     where
         M: Mix<Command = C>,
     {
-        Self::try_open(|rate| Ok::<M, OutputError>(make(rate)))
+        Self::open_configured(&DeviceConfig::default(), make)
+    }
+
+    /// As [`open`](Self::open), on the device and with the buffer
+    /// `config` asks for.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open), and [`OutputError::NoSuchDevice`] when
+    /// no device's name contains the one asked for.
+    pub fn open_configured<M>(
+        config: &DeviceConfig,
+        make: impl FnOnce(u32) -> M,
+    ) -> Result<Self, OutputError>
+    where
+        M: Mix<Command = C>,
+    {
+        Self::try_open_configured(config, |rate| Ok::<M, OutputError>(make(rate)))
     }
 
     /// As [`open`](Self::open), and where there is no device or it
@@ -214,12 +276,46 @@ impl<C: Send + 'static> Device<C> {
         M: Mix<Command = C>,
         E: From<OutputError>,
     {
+        Self::try_open_configured(&DeviceConfig::default(), make)
+    }
+
+    /// As [`try_open`](Self::try_open), on the device and with the
+    /// buffer `config` asks for.
+    ///
+    /// # Errors
+    ///
+    /// As [`try_open`](Self::try_open), and [`OutputError::NoSuchDevice`]
+    /// when no device's name contains the one asked for.
+    pub fn try_open_configured<M, E>(
+        config: &DeviceConfig,
+        make: impl FnOnce(u32) -> Result<M, E>,
+    ) -> Result<Self, E>
+    where
+        M: Mix<Command = C>,
+        E: From<OutputError>,
+    {
         let host = cpal::default_host();
-        let device = host.default_output_device().ok_or(OutputError::NoDevice)?;
+        let device = match &config.device {
+            None => host.default_output_device().ok_or(OutputError::NoDevice)?,
+            Some(wanted) => {
+                let lower = wanted.to_lowercase();
+                host.output_devices()
+                    .map_err(|e| OutputError::Device(e.to_string()))?
+                    .find(|d| {
+                        d.description()
+                            .is_ok_and(|d| d.name().to_lowercase().contains(&lower))
+                    })
+                    .ok_or_else(|| OutputError::NoSuchDevice(wanted.clone()))?
+            }
+        };
         let supported = device
             .default_output_config()
             .map_err(|e| OutputError::Device(e.to_string()))?;
-        let config = supported.config();
+        let mut stream_config = supported.config();
+        if let Some(frames) = config.buffer_frames {
+            stream_config.buffer_size = BufferSize::Fixed(frames);
+        }
+        let config = stream_config;
         let frames = match *supported.buffer_size() {
             SupportedBufferSize::Range { max, .. } => {
                 (max as usize).clamp(RESERVE_FRAMES, MAX_RESERVE_FRAMES)

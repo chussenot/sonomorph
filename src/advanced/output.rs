@@ -1,7 +1,7 @@
 //! The advanced mixer on the default audio device (`output` feature).
 
 use crate::chip8::{Command, MixerConfig};
-use crate::output::{Device, Mix, OutputError};
+use crate::output::{Device, DeviceConfig, Mix, OutputError};
 
 use super::mixer::{Mixer, Sound};
 
@@ -41,7 +41,19 @@ impl<S: Sound> Output<S> {
     ///
     /// [`OutputError`] when there is no device or it refuses the stream.
     pub fn open_with(config: MixerConfig) -> Result<Self, OutputError> {
-        let device = Device::open(|rate| Mixer::with_config(config, rate))?;
+        Self::open_on(config, &DeviceConfig::default())
+    }
+
+    /// As [`open_with`](Self::open_with), on the device and with the
+    /// buffer `device` asks for.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_with`](Self::open_with), and
+    /// [`OutputError::NoSuchDevice`] when no device's name contains the
+    /// one asked for.
+    pub fn open_on(config: MixerConfig, device: &DeviceConfig) -> Result<Self, OutputError> {
+        let device = Device::open_configured(device, |rate| Mixer::with_config(config, rate))?;
         Ok(Self { device })
     }
 
