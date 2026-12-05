@@ -169,6 +169,54 @@ debug build of the studio is several times slower.
 To play without threads, call `Studio::note_on`, `note_off` and `set`
 between calls to `next_block`.
 
+### Sharing the orchestra, and playing without files
+
+A studio opened on its own decodes every sample map its score names and
+frees them when it closes. A program that keeps several studios (one
+theme playing, the next one warm) opens them in a `Library` instead:
+each map is decoded the first time any studio asks for it and held, once,
+for as long as the library lives.
+
+```rust
+use sonomorph::advanced::{Library, Studio};
+
+let library = Library::open();                       // the crate's library, decoding on demand
+library.warm("sector2.score")?;                      // off the audio thread, ahead of time
+let a = Studio::open_live_looping_in("sector1.score", Some(48_000), &library)?;
+let b = Studio::open_live_looping_in("sector2.score", Some(48_000), &library)?;
+assert!(library.bytes() > 0);                        // one copy of what both play
+```
+
+A studio holds an `Arc` of its library, so a set it reads cannot go away
+under it; dropping the studio frees its own state and nothing of the
+library's. The library's lock is taken only when a studio opens, never on
+the block path, which reads the sets through the same pointers as ever:
+a studio in a library renders the plain studio's samples, bit for bit.
+
+The same library can read everything from bytes the program hands it. A
+build script asks `Score::inputs` and `Score::samples` for every file a
+rig reads, under the paths the engine resolves, and embeds them; the
+program opens `Library::open_from` on that table, and a studio opened in
+it touches no file:
+
+```rust
+use sonomorph::advanced::{Library, Studio};
+use std::path::Path;
+
+// Written by the build script: (path as the engine asks for it, bytes).
+static FILES: &[(&str, &[u8])] = &[/* ... */];
+
+let library = Library::open_from(|path: &Path| {
+    FILES.iter().find(|(p, _)| Path::new(p) == path).map(|(_, b)| *b)
+});
+let rig = Studio::open_live_looping_in("/the/build/machine/sector1.score", Some(48_000), &library)?;
+```
+
+Nothing falls back to the file system: a file the source does not have
+fails the open, naming the path, so a table that misses one is found on
+the first run. `docs/library-design.md` has the memory model and the
+rules across threads.
+
 ## Playing embedded sound
 
 A program's sounds implement `advanced::Sound`, returning a `Clip`:

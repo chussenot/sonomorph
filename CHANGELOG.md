@@ -7,7 +7,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
-Nothing yet.
+Additive: every public path, feature name and render of 0.2.0 is as it
+was.
+
+### Added
+
+- `advanced::Library` (`render-advanced`): sample maps decoded once and
+  shared by every studio opened in it (`Studio::open_in`, `open_live_in`,
+  `open_live_looping_in`), for as long as the library lives, with
+  `warm` to decode a score's maps ahead and `bytes` to budget. A studio
+  holds an `Arc` of its library; dropping it frees nothing of the
+  library's, so a theme change costs a parse, not a decode, and two
+  studios of one orchestra hold one copy (Megablast P14). The block path
+  is unchanged: a studio in a library renders the plain studio's samples
+  bit for bit, and `tests/no_alloc.rs` crosses a seam on one without an
+  allocator call.
+- `advanced::Files` and `Library::open_from`: the same library reading
+  every file (the score, its includes, the maps and their samples) from
+  bytes the program supplies, keyed by the paths the engine resolves, so
+  a shipped binary opens a rig that exists in no file (Megablast P13). A
+  file the source lacks fails the open naming it; nothing falls back to
+  the file system. `Score::samples` lists the samples a score's maps
+  name, resolved, so a build script can embed exactly what a rig reads
+  (`inputs` plus `samples`).
+- In C: `sonomorph_studio.h` (`sono_studio_open_ex` with a set source and
+  a file source) and, in `studio_sampler.h`, `st_sfz_load_from`,
+  `st_sfz_samples` and `st_sampleset_bytes`. The existing opens and
+  `st_sfz_load` are unchanged.
 
 ## [0.2.0] - 2026-12-04
 
