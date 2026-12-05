@@ -104,8 +104,13 @@ jobs:
       # the engine's own C tests through cc.
       - name: cargo clippy (all features)
         run: cargo clippy --all-targets --all-features -- -D warnings
+      # One test thread: tests/output.rs opens cpal's WASAPI host from
+      # several tests at once, and on a runner with no audio endpoint
+      # that crashed inside the host (an access violation, on one run of
+      # two, before any test finished). No program opens the host from
+      # five threads at once; one at a time is what a consumer does.
       - name: cargo test
-        run: cargo test --all-features
+        run: cargo test --all-features -- --test-threads=1
 
   msrv:
     runs-on: ubuntu-latest
