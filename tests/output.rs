@@ -93,7 +93,13 @@ fn a_program_runs_its_own_mix_on_the_device_or_learns_why_not() {
                 duck: 0.0,
             }));
             device.send(Msg::Advanced(Command::Music(Some(Cue::Blip))));
+            assert!(device.try_send(Msg::Gain(0.4)).is_ok());
             std::thread::sleep(std::time::Duration::from_millis(50));
+            assert_eq!(
+                device.dropped(),
+                0,
+                "a session at play's pace drops nothing"
+            );
         }
         Err(OutputError::NoDevice) => assert!(!made, "make is not called without a device"),
         Err(err) => eprintln!("the device refused: {err}"),

@@ -162,9 +162,14 @@ Opening goes in this order:
    `i32`). The mixer always writes `f32`; the callback converts.
 4. Start playback. Dropping the handle stops the sound.
 
-The callback does three things: drain the command channel with
+The callback does three things: drain the command queue with
 `try_recv`, render into a scratch buffer, convert into the device's
-buffer. The scratch buffer grows once, to the device's buffer size.
+buffer. The queue is bounded (`output::COMMAND_QUEUE` places, allocated
+at open), so neither `send` nor the drain touches the heap; a program
+that fills it between two buffers loses the overflow and
+`Device::dropped` counts it. The scratch buffer is reserved at open for
+the largest buffer the device reports, so the first buffer allocates
+nothing either.
 
 A missing device is an ordinary error (`OutputError::NoDevice`). A program is
 expected to carry on silent.

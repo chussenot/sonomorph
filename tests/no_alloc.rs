@@ -179,6 +179,46 @@ fn the_advanced_callback_path_never_touches_the_heap() {
     assert_eq!(calls, 0, "allocator calls on the callback's path");
 }
 
+/// The device's callback around the mixer: draining the command queue,
+/// rendering into the reserved scratch and converting into the device's
+/// format make no allocator call either, a flood of commands included.
+/// `output::Callback` is the audio thread's step with no stream around it.
+#[cfg(feature = "output")]
+#[test]
+fn the_device_callback_never_touches_the_heap() {
+    use sonomorph::output::{Callback, COMMAND_QUEUE};
+    clips();
+    let (tx, inbox) = std::sync::mpsc::sync_channel(COMMAND_QUEUE);
+    let mixer = chip8::Mixer::<Cue>::new(44_100);
+    let mut callback = Callback::new(mixer, inbox, 2, 512);
+    // The device's format need not be f32: the conversion is on the path.
+    let mut out = vec![0i16; 2 * 512];
+    let callback = std::cell::RefCell::new(&mut callback);
+    let calls = calls_in(|| {
+        busy(
+            |c| tx.try_send(c).expect("room in the queue"),
+            || callback.borrow_mut().run(&mut out),
+        );
+        // A flood: twenty commands a buffer for a hundred buffers, more
+        // than the mixer has voices for.
+        for _ in 0..100 {
+            for _ in 0..20 {
+                let play = Command::Play {
+                    sound: Cue::Effect,
+                    gain: 0.5,
+                    pan: 0.0,
+                    pitch: 1.0,
+                    duck: 0.0,
+                };
+                tx.try_send(play).expect("room in the queue");
+            }
+            callback.borrow_mut().run(&mut out);
+        }
+    });
+    assert_eq!(calls, 0, "allocator calls on the device callback's path");
+    assert!(out.iter().any(|&s| s != 0), "the flood sounds");
+}
+
 #[cfg(feature = "render-advanced")]
 #[test]
 fn a_looping_live_studio_crosses_its_seam_without_touching_the_heap() {
