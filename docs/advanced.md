@@ -5,9 +5,10 @@ description: Render .score files with the studio, store them as QOA, and play th
 
 # The advanced engine
 
-> In development. What is here renders and plays BRYX's orchestral score
-> byte for byte (on one machine, against BRYX's own renderer); its API may
-> still change.
+> M Studio, Megablast and BRYX ship this engine. What they name is
+> stable ([Compatibility](compatibility.md)), and a score renders the
+> same bytes on every release: BRYX's orchestral score renders as its own
+> renderer did, and the fingerprint tests hold every probe since.
 
 The studio renders `.score` files: timed notes on named instruments (a
 sampled orchestra, an analog-style synth), through group buses, aux

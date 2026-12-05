@@ -43,7 +43,7 @@ writes music for the same sound.
 - **Two engines.**
   - `chip8`: 8-bit-style synthesis from ABC notation. Square, pulse,
     triangle and noise voices, FX buses, a small reverb, seamless loops.
-  - `advanced` (in development): a studio that renders `.score` files
+  - `advanced`: a studio that renders `.score` files
     with a sampled orchestra and an analog-style synth, through buses,
     reverbs and a limiter.
 - **A mixer for embedded sound.** One-shot effects with gain, pan and pitch; stingers

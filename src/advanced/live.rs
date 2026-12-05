@@ -9,7 +9,12 @@ use std::sync::Arc;
 use super::studio::{Param, Studio, Target, BLOCK_FRAMES};
 
 /// Something to tell a studio that is playing.
+///
+/// Open to growth: a minor release may add an event, so a `match` on it
+/// needs a wildcard arm (see `docs/compatibility.md`). Constructing one
+/// is unaffected.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum LiveEvent {
     /// Start a note ([`Studio::note_on`]).
     NoteOn {

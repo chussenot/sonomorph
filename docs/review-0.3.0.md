@@ -234,6 +234,12 @@ consumer can take at its own pace. Above that floor:
 | **Internal** | `mix` (the state machine, `Backend`), `advanced::stream` (`QoaPlayer`), the `ffi` modules, the `sources` plumbing, `engine/advanced/studio.c`'s `Score` and `StStudio` layouts | May change at will. Guarded by the goldens, not by consumers. |
 | **An interface by file name** | `engine/chip8/*.c` and `.h` as Electric Pulse's Makefile lists them | Kept by `check-contracts.sh` in CI. |
 
+*Correction, on doing `sono-nez`: `Clip` is matched exhaustively, by
+Megablast (`cue.rs`, `live.rs`) and by BRYX (`cues.rs`), so it belongs
+with `Command` in the deliberately exhaustive tier and did not gain
+`#[non_exhaustive]`. The other items of the growth tier did; the
+[compatibility page](compatibility.md) is the statement as published.*
+
 The C side has the same tiers: `sonomorph_song.h`, `sonomorph_score.h`
 and `sonomorph_studio.h` are Sonomorph's and fixed (view structs with size
 tests, opaque handles, errors in a caller's buffer); `studio.h`'s

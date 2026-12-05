@@ -877,11 +877,13 @@ fn a_rig_on_the_audio_device_opens_or_says_why_not() {
     match LiveOutput::open(probe_path("no_such_rig"), 16) {
         Err(LiveOutputError::Output(err)) => println!("no device here: {err}"),
         Err(LiveOutputError::Score(err)) => assert!(err.to_string().contains("cannot open")),
+        Err(other) => panic!("{other}"),
         Ok(_) => panic!("a score that does not exist opened"),
     }
     match LiveOutput::open(probe_path("studio_rig"), 16) {
         Err(LiveOutputError::Output(err)) => println!("no device here: {err}"),
         Err(LiveOutputError::Score(err)) => panic!("the rig did not open: {err}"),
+        Err(other) => panic!("{other}"),
         Ok(rig) => {
             assert_eq!(
                 rig.names(TargetKind::Instrument),
