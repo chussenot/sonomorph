@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
 A minor version, 0.4.0, not a patch: the `non_exhaustive` attributes
 below are a compile-time change for a program that matches one of those
 enums without a wildcard arm (no consumer does), and in 0.x that is what
