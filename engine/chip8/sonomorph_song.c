@@ -9,7 +9,9 @@
 
 static void copy_name(char *out, size_t n, const char *in)
 {
-    size_t len = strnlen(in, n - 1);
+    /* Not strnlen: POSIX 2008, which _XOPEN_SOURCE=600 hides on macOS. */
+    const char *end = memchr(in, 0, n - 1);
+    size_t len = end ? (size_t)(end - in) : n - 1;
     memcpy(out, in, len);
     out[len] = 0;
 }

@@ -71,6 +71,10 @@ impl Mix for Band {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "cpal's WASAPI host faults on the windows-latest runner, which has no working endpoint (sono-3o1.1)"
+)]
 fn a_program_runs_its_own_mix_on_the_device_or_learns_why_not() {
     // Without a device (CI) the error says so and `make` never runs; with
     // one, the band plays and takes commands.
@@ -107,6 +111,10 @@ fn a_program_runs_its_own_mix_on_the_device_or_learns_why_not() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "cpal's WASAPI host faults on the windows-latest runner, which has no working endpoint (sono-3o1.1)"
+)]
 fn try_open_passes_the_mix_builders_own_error_through() {
     #[derive(Debug)]
     enum Why {
@@ -146,6 +154,10 @@ fn the_band_renders_both_engines_without_a_device() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "cpal's WASAPI host faults on the windows-latest runner, which has no working endpoint (sono-3o1.1)"
+)]
 fn a_program_that_must_run_anywhere_opens_or_goes_silent() {
     let device = Device::<Msg>::open_or_silent(Band::new);
     assert_eq!(device.is_silent(), Device::<Msg>::open(Band::new).is_err());
@@ -162,6 +174,10 @@ fn a_program_that_must_run_anywhere_opens_or_goes_silent() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "cpal's WASAPI host faults on the windows-latest runner, which has no working endpoint (sono-3o1.1)"
+)]
 fn a_device_no_host_lists_is_named_in_the_refusal() {
     let names = device_names();
     let mut config = DeviceConfig::default();
@@ -183,6 +199,10 @@ fn a_device_no_host_lists_is_named_in_the_refusal() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "cpal's WASAPI host faults on the windows-latest runner, which has no working endpoint (sono-3o1.1)"
+)]
 fn a_named_device_and_a_buffer_open_or_say_why_not() {
     // The first device the host lists, under its own name, with a small
     // buffer: on a machine with sound it opens; without one the refusal
