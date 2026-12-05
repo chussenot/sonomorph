@@ -1,0 +1,15 @@
+# Studio probe: studio_swing.score written by hand, as Megablast's shop
+# writes its swing (0.67/0.33). The render must be the same.
+score 1
+tempo 0 120
+length 4
+tail 0.5
+inst sine synth wave=sine attack=0.005 decay=0 sustain=1 release=0.02
+note 0    0.67 sine A4 100
+note 0.67 0.33 sine E5 100
+note 1    0.67 sine A4 100
+note 1.67 0.33 sine E5 100
+note 2    0.5  sine A4 100
+note 2.5  0.5  sine E5 100
+note 3    0.5  sine A4 100
+note 3.5  0.5  sine E5 100

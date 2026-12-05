@@ -356,3 +356,44 @@ fn an_include_plays_its_pattern_on_another_instrument_at_another_velocity() {
     let silence = db(rms(&span(&x, 2.6, 2.95, None)));
     assert!(silence < -80.0, "{silence:.1} dB between the notes");
 }
+
+#[test]
+fn a_swing_line_plays_straight_eighths_as_the_hand_writes_them() {
+    let x = probe("studio_swing");
+    // Straight, E5 would start at beat 0.5 (0.25 s); swung, the A4 holds
+    // to beat 0.67 (0.335 s) and E5 follows. From beat 2 on, straight
+    // again: E5 from beat 2.5 (1.25 s).
+    for (secs, hz, what) in [
+        (
+            0.26,
+            440.0,
+            "beats 0.52 to 0.66: the on-beat A4 still holds",
+        ),
+        (
+            0.37,
+            660.0,
+            "beats 0.74 to 0.88: the off-beat E5 has started",
+        ),
+        (
+            1.30,
+            660.0,
+            "beats 2.6 to 2.74, straight again: E5 on the half beat",
+        ),
+    ] {
+        let off = cents(pitch(&span(&x, secs, secs + 0.07, None)), hz);
+        assert!(off.abs() < 5.0, "{what}: {off:+.1} cents");
+    }
+
+    // And to the sample what the same music written swung by hand renders.
+    let hand = probe("studio_swing_hand");
+    assert_eq!(x.len(), hand.len(), "lengths");
+    let worst = x
+        .iter()
+        .zip(&hand)
+        .map(|(a, b)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs()))
+        .fold(0.0, f64::max);
+    assert!(
+        worst == 0.0,
+        "the swung render differs from the hand-written one by {worst:e}"
+    );
+}

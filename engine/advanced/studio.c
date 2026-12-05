@@ -86,6 +86,7 @@
 #define LOOP_SEAM_SECS 0.1
 #define MAX_DEPTH 4
 #define MAX_SUBST 16    /* SONOMORPH: instrument substitutions in force at once */
+#define MAX_SWING 64    /* SONOMORPH: swing changes in a score */
 #define DEFAULT_POLY 24
 
 enum { KIND_SYNTH = 0, KIND_SAMPLER = 1 };
@@ -196,6 +197,10 @@ typedef struct {
     float limit_db;
     int has_limit;
     Note *notes; int nnotes, capnotes;
+    /* SONOMORPH: `swing <beat> <ratio> [<grid>]`, in force from its beat
+     * to the next; applied to the notes once the whole score is read. */
+    double swing_beat[MAX_SWING], swing_ratio[MAX_SWING], swing_grid[MAX_SWING];
+    int nswing;
     Ramp *ramps; int nramps, capramps;
     char *err; size_t errlen;
     /* SONOMORPH: where a path written @library/... resolves (empty: such
@@ -804,6 +809,24 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         return add_ramp(s, r);
     }
 
+    /* SONOMORPH: `swing <beat> <ratio> [<grid beats>]`: from <beat> on,
+     * each pair of grid steps (eighths by default) is played with the
+     * first step <ratio> of the pair long and the second the rest, so a
+     * pattern written straight swings; 0.5 is straight again. Applied to
+     * the notes after the parse, see apply_swing. */
+    if (!strcmp(cmd, "swing")) {
+        if (nt < 3) return fail(s, file, ln, "swing <beat> <ratio> [<grid beats>]", NULL);
+        if (s->nswing == MAX_SWING) return fail(s, file, ln, "too many swing changes", NULL);
+        double ratio = atof(tok[2]), grid = nt > 3 ? atof(tok[3]) : 0.5;
+        if (ratio <= 0 || ratio >= 1) return fail(s, file, ln, "swing ratio must be between 0 and 1", tok[2]);
+        if (grid <= 0) return fail(s, file, ln, "swing grid must be above 0 beats", tok[3]);
+        s->swing_beat[s->nswing] = atof(tok[1]) + s->at;
+        s->swing_ratio[s->nswing] = ratio;
+        s->swing_grid[s->nswing] = grid;
+        s->nswing++;
+        return 0;
+    }
+
     /* SONOMORPH: `trim <target> gain=<dB>` adds to the static gain of an
      * instrument, a bus, an aux or the master declared earlier, so a cue
      * can set a level a shared file declared without a held ramp or a
@@ -885,6 +908,43 @@ static int parse_file(Score *s, const char *path, int depth)
 /* Time                                                                 */
 
 static int cmp_tempo(const Score *s, int a, int b) { return s->tempo_beat[a] > s->tempo_beat[b]; }
+
+/* SONOMORPH: where a straight beat lands once swung, under the swing in
+ * force at `from` (its beat and the grid pair starting there). Within each
+ * pair of grid steps the first step stretches to `ratio` of the pair and
+ * the second shrinks to the rest, linearly, so a note's start and end both
+ * move and its length follows. */
+static double swung(const Score *s, int w, double b)
+{
+    const double pair = 2 * s->swing_grid[w], g = s->swing_grid[w];
+    const double x = b - s->swing_beat[w];
+    const double k = floor(x / pair), rem = x - k * pair;
+    double moved = rem < g ? rem / g * (pair * s->swing_ratio[w])
+                           : pair * s->swing_ratio[w] + (rem - g) / g * (pair * (1 - s->swing_ratio[w]));
+    return s->swing_beat[w] + k * pair + moved;
+}
+
+static void apply_swing(Score *s)
+{
+    if (!s->nswing) return;
+    /* In the order of their beats; a later line at the same beat wins. */
+    for (int i = 1; i < s->nswing; i++)
+        for (int j = i; j > 0 && s->swing_beat[j] < s->swing_beat[j - 1]; j--) {
+            double t;
+            t = s->swing_beat[j]; s->swing_beat[j] = s->swing_beat[j - 1]; s->swing_beat[j - 1] = t;
+            t = s->swing_ratio[j]; s->swing_ratio[j] = s->swing_ratio[j - 1]; s->swing_ratio[j - 1] = t;
+            t = s->swing_grid[j]; s->swing_grid[j] = s->swing_grid[j - 1]; s->swing_grid[j - 1] = t;
+        }
+    for (int i = 0; i < s->nnotes; i++) {
+        Note *n = &s->notes[i];
+        int w = -1;
+        for (int j = 0; j < s->nswing && s->swing_beat[j] <= n->beat; j++) w = j;
+        if (w < 0) continue;
+        double start = swung(s, w, n->beat), end = swung(s, w, n->beat + n->dur);
+        n->beat = start;
+        n->dur = end - start;
+    }
+}
 
 static void sort_tempo(Score *s)
 {
@@ -1188,6 +1248,7 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
     sp->rate = rate > 0 ? rate : ST_DEFAULT_RATE;
     sp->seed = 1;
     if (parse_file(sp, path, 0)) goto fail;
+    apply_swing(sp);
     if (rate > 0) sp->rate = rate;
     if (!sp->ntempo) { sp->tempo_beat[0] = 0; sp->tempo_bpm[0] = 120; sp->ntempo = 1; }
     sort_tempo(sp);
@@ -1865,6 +1926,7 @@ StStudio *sono_score_parse(const char *path, const char *library, char *err, siz
         st_studio_close(st);
         return NULL;
     }
+    apply_swing(sp);
     /* The defaults studio_open applies before it builds anything, so the
      * view says what a render would use. */
     if (!sp->ntempo) { sp->tempo_beat[0] = 0; sp->tempo_bpm[0] = 120; sp->ntempo = 1; }
