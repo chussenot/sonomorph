@@ -290,6 +290,10 @@ int st_studio_set_send(StStudio *st, int target, int index, int aux, float db);
 
 int st_studio_rate(const StStudio *st);
 int st_studio_is_loop(const StStudio *st);
+/* SONOMORPH: the voices sounding now, releases and stolen fades included,
+ * out of the MAX_VOICES the studio holds: what the next block's cost is
+ * close to linear in. Reads the voice array; allocates nothing. */
+int st_studio_active_voices(const StStudio *st);
 /* Frames st_studio_block renders in all, and how many it has rendered. */
 long st_studio_total(const StStudio *st);
 long st_studio_position(const StStudio *st);

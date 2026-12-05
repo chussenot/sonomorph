@@ -162,9 +162,30 @@ every note on the grid, and the same file every time.
 Latency is the device's buffer plus, where the rig has a master limiter
 (the desk does), its 5 ms lookahead (`LiveOutput::latency_frames`).
 
-Not there yet: there is no measurement of the worst case on an audio
-thread, and no choice of device or buffer size. Use a release build: a
-debug build of the studio is several times slower.
+What a block costs. `Studio::active_voices` is the voices sounding now,
+releases included, out of the studio's 256; a block's cost is close to
+linear in it, so a program reads it to see the load coming and hold a
+cue or lower its polyphony before a block overruns. The measurement
+`tests/studio_live.rs::how_long_a_block_takes` (24 notes of a pad and strings
+on the limiter probe, 32 voices sounding, release build, 6,000 blocks)
+prints
+what the studio takes per 32 frames, which at 48 kHz are 667 µs of
+audio; CI runs it on every push, as a step that prints and never gates.
+Its first run on the CI runner, and three runs on the shared
+development container it was written on:
+
+| per 32 frames | CI runner | development container |
+|---|---|---|
+| median | 57 µs | 39 µs |
+| 99th percentile | 90 µs | 70 to 130 µs between runs |
+| worst of 6,000 | 230 µs (35 % of real time) | 2 to 3.4 ms between runs |
+
+The median and the 99th percentile are the engine; a worst block of
+milliseconds on a shared container is one preemption of the thread. The
+number to trust is the one measured on the target machine, with the
+program's own rig: the step's log on every push is where to read it. Not there yet: no choice of device or buffer
+size. Use a release build: a debug build of the studio is several times
+slower.
 
 To play without threads, call `Studio::note_on`, `note_off` and `set`
 between calls to `next_block`.

@@ -65,6 +65,7 @@ mod ffi {
         ) -> c_int;
         pub fn st_studio_rate(st: *const StStudio) -> c_int;
         pub fn st_studio_is_loop(st: *const StStudio) -> c_int;
+        pub fn st_studio_active_voices(st: *const StStudio) -> c_int;
         pub fn st_studio_total(st: *const StStudio) -> c_long;
         pub fn st_studio_position(st: *const StStudio) -> c_long;
         pub fn st_studio_lead_in(st: *const StStudio) -> c_long;
@@ -685,6 +686,18 @@ impl Studio {
     /// when opened with [`open_live_looping`](Self::open_live_looping).
     pub fn is_loop(&self) -> bool {
         unsafe { ffi::st_studio_is_loop(self.raw.as_ptr()) != 0 }
+    }
+
+    /// The voices sounding now: every note held, releasing or fading out
+    /// after being stolen, on every instrument, out of the 256 the studio
+    /// holds. The cost of a block is close to linear in it (the voices'
+    /// work dominates; the buses, auxes and master are a constant), so a
+    /// program reads it to see the load coming and hold a cue or lower
+    /// its polyphony before a block overruns, not after. Counted over a
+    /// fixed array: allocates nothing, so it may be read where a block
+    /// is rendered.
+    pub fn active_voices(&self) -> usize {
+        usize::try_from(unsafe { ffi::st_studio_active_voices(self.raw.as_ptr()) }).unwrap_or(0)
     }
 
     /// The frames [`next_block`](Self::next_block) renders in all.

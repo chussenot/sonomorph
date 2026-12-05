@@ -125,6 +125,34 @@ fn a_rig_is_silent_until_played_and_a_note_sounds_at_once_at_its_pitch() {
 }
 
 #[test]
+fn a_studio_counts_the_voices_it_sounds_without_allocating() {
+    let mut studio = rig();
+    assert_eq!(studio.active_voices(), 0, "a silent rig");
+    let sine = inst(&studio, "sine");
+    let violin = inst(&studio, "violin");
+    let before = CALLS.with(Cell::get);
+    // One voice per note, on a synth and on a sampled instrument alike.
+    studio.note_on(sine, A4, 100).unwrap();
+    assert_eq!(studio.active_voices(), 1);
+    studio.note_on(sine, A4 + 7.0, 100).unwrap();
+    assert_eq!(studio.active_voices(), 2);
+    studio.note_on(violin, A4, 100).unwrap();
+    assert_eq!(studio.active_voices(), 3);
+    // Held notes stay counted as blocks go by.
+    for _ in 0..10 {
+        studio.next_block();
+    }
+    assert_eq!(studio.active_voices(), 3);
+    // A release is still a voice until it has faded; then it is free.
+    studio.all_notes_off();
+    assert_eq!(studio.active_voices(), 3, "releasing, so still sounding");
+    assert_eq!(CALLS.with(Cell::get) - before, 0, "allocator calls");
+    // The rig's longest release is the violin's 0.2 s.
+    play(&mut studio, 0.5);
+    assert_eq!(studio.active_voices(), 0, "every release is over");
+}
+
+#[test]
 fn chords_are_notes_released_one_by_one() {
     let mut studio = rig();
     let sine = inst(&studio, "sine");
@@ -903,7 +931,8 @@ fn how_long_a_block_takes() {
         .max_by(|&a, &b| times[a].total_cmp(&times[b]))
         .unwrap();
     println!(
-        "worst block is number {worst_at} of {}; the first took {:.0} us",
+        "{} voices sounding; worst block is number {worst_at} of {}; the first took {:.0} us",
+        studio.active_voices(),
         times.len(),
         times[0] * 1e6
     );
