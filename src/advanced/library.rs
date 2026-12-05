@@ -137,9 +137,14 @@ impl Drop for SampleSet {
 /// the same cue pays a parse, not a decode. The library's memory goes
 /// when the last `Arc` does, which the program decides by holding one.
 ///
-/// Decoding happens under a lock that only opening takes, on the thread
-/// that opens, never on the audio thread: a studio's blocks read the sets
-/// through plain pointers, as they always did.
+/// Decoding happens on the thread that opens, never on the audio thread,
+/// and outside the library's lock: the lock is taken only to look a map
+/// up and to put a decoded set in, so two threads warming decode at the
+/// same time and [`bytes`](Self::bytes) and [`maps`](Self::maps) answer
+/// while a decode runs. Two threads that decode one map at once both
+/// finish; the first set in wins and the other is freed, so every
+/// studio of that map still reads one copy. A studio's blocks read the
+/// sets through plain pointers, as they always did.
 ///
 /// ```no_run
 /// use sonomorph::advanced::{Library, Studio};
@@ -268,11 +273,26 @@ impl Library {
     /// The decoded set for the map at `path`, loading it if the library
     /// has not yet. The pointer stays valid for as long as the library
     /// lives.
+    ///
+    /// The lock is held to look the map up and to insert it, never
+    /// across the decode: a decode takes hundreds of milliseconds a map,
+    /// and holding the lock through it would serialize every thread that
+    /// warms and stall `bytes` and `maps` on the thread that asks.
     fn set(&self, path: &Path) -> Result<*const StSampleSet, String> {
-        let mut sets = self.lock();
-        if let Some(set) = sets.get(path) {
+        if let Some(set) = self.lock().get(path) {
             return Ok(set.0.as_ptr());
         }
+        let set = self.decode(path)?;
+        // Another thread may have decoded the same map meanwhile: the
+        // first set in stays, and the later one is dropped here, freed,
+        // with nothing pointing at it yet.
+        let mut sets = self.lock();
+        let set = sets.entry(path.to_owned()).or_insert(set);
+        Ok(set.0.as_ptr())
+    }
+
+    /// Decodes the map at `path`, on this thread, holding no lock.
+    fn decode(&self, path: &Path) -> Result<SampleSet, String> {
         let c_path = path
             .to_str()
             .and_then(|text| CString::new(text).ok())
@@ -298,8 +318,7 @@ impl Library {
                 .to_string_lossy()
                 .into_owned()
         })?;
-        sets.insert(path.to_owned(), SampleSet(set));
-        Ok(set.as_ptr())
+        Ok(SampleSet(set))
     }
 }
 

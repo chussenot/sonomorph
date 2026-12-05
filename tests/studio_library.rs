@@ -241,3 +241,127 @@ fn a_library_is_shared_across_threads() {
     }
     assert_eq!(library.maps(), 1, "decoded once for four openers");
 }
+
+/// A `Files` source over a table that holds every thread at its first
+/// sample read until the test lets go, and counts how many are held.
+struct Gate {
+    table: Table,
+    held: std::sync::Mutex<usize>,
+    arrived: std::sync::Condvar,
+    released: std::sync::Mutex<bool>,
+    opened: std::sync::Condvar,
+}
+
+impl Gate {
+    fn new(table: Table) -> Arc<Self> {
+        Arc::new(Self {
+            table,
+            held: std::sync::Mutex::new(0),
+            arrived: std::sync::Condvar::new(),
+            released: std::sync::Mutex::new(false),
+            opened: std::sync::Condvar::new(),
+        })
+    }
+
+    /// Waits until `n` readers are held at the gate, or fails after
+    /// `timeout`, naming how many got there.
+    fn wait_for_held(&self, n: usize, timeout: std::time::Duration) {
+        let held = self.held.lock().unwrap();
+        let (held, result) = self
+            .arrived
+            .wait_timeout_while(held, timeout, |held| *held < n)
+            .unwrap();
+        assert!(
+            !result.timed_out(),
+            "{n} readers expected at the gate, {} got there in {timeout:?}",
+            *held
+        );
+    }
+
+    fn release(&self) {
+        *self.released.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+}
+
+/// The gate as the library's source: shared by `Arc` with the test,
+/// which holds the other clone.
+struct Gated(Arc<Gate>);
+
+impl Files for Gated {
+    fn read(&self, path: &Path) -> Option<&[u8]> {
+        let gate = &*self.0;
+        if path.extension().is_some_and(|e| e == "flac") {
+            *gate.held.lock().unwrap() += 1;
+            gate.arrived.notify_all();
+            let released = gate.released.lock().unwrap();
+            let _released = gate
+                .opened
+                .wait_while(released, |released| !*released)
+                .unwrap();
+        }
+        gate.table.read(path)
+    }
+}
+
+/// `maps` and `bytes` answer while another thread decodes: the library's
+/// lock is not held across the decode.
+#[test]
+fn the_library_answers_while_a_map_decodes() {
+    use std::time::Duration;
+    let path = probe("studio_rig.score");
+    let gate = Gate::new(table_of(&path));
+    let library = Library::open_from(Gated(Arc::clone(&gate)));
+    let opener = {
+        let library = Arc::clone(&library);
+        let path = path.clone();
+        std::thread::spawn(move || Studio::open_live_in(&path, None, &library).map(drop))
+    };
+    gate.wait_for_held(1, Duration::from_secs(5));
+
+    // The decode is in flight and parked. A reader on another thread
+    // must come back at once, not when the decode ends.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = {
+        let library = Arc::clone(&library);
+        std::thread::spawn(move || tx.send((library.maps(), library.bytes())).unwrap())
+    };
+    let answer = rx.recv_timeout(Duration::from_secs(1));
+    gate.release();
+    reader.join().unwrap();
+    assert_eq!(answer, Ok((0, 0)), "the reader waited on the decode");
+    opener.join().unwrap().unwrap();
+    assert!(library.maps() == 1 && library.bytes() > 0, "{library:?}");
+}
+
+/// Two threads decoding the same map at once both finish, and the
+/// library keeps one copy that both studios play.
+#[test]
+fn two_threads_decoding_one_map_keep_one_copy() {
+    use std::time::Duration;
+    let path = probe("studio_layers.score");
+    let plain = Library::open();
+    let reference = all_blocks(&mut Studio::open_in(&path, None, &plain).unwrap());
+    let one_copy = plain.bytes();
+
+    let gate = Gate::new(table_of(&path));
+    let library = Library::open_from(Gated(Arc::clone(&gate)));
+    let openers: Vec<_> = (0..2)
+        .map(|_| {
+            let library = Arc::clone(&library);
+            let path = path.clone();
+            std::thread::spawn(move || Studio::open_in(&path, None, &library).unwrap())
+        })
+        .collect();
+    // Both are decoding: neither waits on the other's lock.
+    gate.wait_for_held(2, Duration::from_secs(5));
+    gate.release();
+    let mut studios: Vec<Studio> = openers.into_iter().map(|h| h.join().unwrap()).collect();
+
+    assert_eq!(library.maps(), 1, "{library:?}");
+    assert_eq!(library.bytes(), one_copy, "the losing decode was freed");
+    // Both studios read the set that stayed, whichever thread decoded it.
+    for studio in &mut studios {
+        assert_eq!(all_blocks(studio), reference, "bit for bit");
+    }
+}
