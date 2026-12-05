@@ -171,18 +171,19 @@ on the limiter probe, 32 voices sounding, release build, 6,000 blocks)
 prints
 what the studio takes per 32 frames, which at 48 kHz are 667 µs of
 audio; CI runs it on every push, as a step that prints and never gates.
-On the shared CI-class machine it was written on:
+Its first run on the CI runner, and three runs on the shared
+development container it was written on:
 
-| | per 32 frames |
-|---|---|
-| median | 39 µs |
-| 99th percentile | 70 to 130 µs between runs |
-| worst of 6,000 | 2 to 3.4 ms between runs |
+| per 32 frames | CI runner | development container |
+|---|---|---|
+| median | 57 µs | 39 µs |
+| 99th percentile | 90 µs | 70 to 130 µs between runs |
+| worst of 6,000 | 230 µs (35 % of real time) | 2 to 3.4 ms between runs |
 
 The median and the 99th percentile are the engine; a worst block of
-milliseconds on a shared machine is one preemption of the thread, and
-the number to trust for that is the one measured on the target machine,
-with the program's own rig. Not there yet: no choice of device or buffer
+milliseconds on a shared container is one preemption of the thread. The
+number to trust is the one measured on the target machine, with the
+program's own rig: the step's log on every push is where to read it. Not there yet: no choice of device or buffer
 size. Use a release build: a debug build of the studio is several times
 slower.
 

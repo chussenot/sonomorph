@@ -35,7 +35,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
   (Megablast P15). `st_studio_active_voices` in `studio.h` beside it.
   The block-cost measurement `how_long_a_block_takes` now runs in CI in
   release as a step that prints and never gates, and `docs/advanced.md`
-  quotes what it measured.
+  quotes what it measured (on the CI runner: median 57 µs, 99th
+  percentile 90 µs, worst 230 µs per 32 frames of 667 µs).
 - `output::Device::try_send`, which hands a refused command back to the
   caller, `output::Device::dropped`, the count of commands a full queue
   refused, and `output::COMMAND_QUEUE`.
