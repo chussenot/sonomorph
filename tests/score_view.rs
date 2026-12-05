@@ -363,3 +363,24 @@ fn an_include_substitution_needs_its_instrument_and_a_whole_velocity() {
         }
     }
 }
+
+#[test]
+fn a_swing_ratio_is_between_0_and_1_on_a_grid_above_0() {
+    let score = Score::open(probe("studio_swing.score")).unwrap();
+    assert_eq!(score.note_count(), 8);
+
+    let dir = Scratch::new("swing");
+    for (line, expect) in [
+        ("swing 0 1", "between 0 and 1"),
+        ("swing 0 0", "between 0 and 1"),
+        ("swing 0 0.6 0", "grid must be above 0"),
+        ("swing 0", "swing <beat> <ratio>"),
+    ] {
+        let text = format!("score 1\nlength 8\ninst sine synth\n{line}\nnote 0 1 sine A4 100\n");
+        let path = dir.write("bad.score", &text);
+        match Score::open(&path) {
+            Err(RenderError::Score(why)) => assert!(why.contains(expect), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}

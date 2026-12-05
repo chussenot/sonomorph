@@ -107,6 +107,7 @@ sharp: `F#3`).
 | `master [gain=<dB>] [comp=...] [limit=<ceiling dB>]` | The master: gain, compressor, limiter. |
 | `inst <name> sfz=<path> \| synth [bus=<name>] [gain=<dB>] [pan=-1..1] [send=<aux>:<dB>]... [poly=<voices>]`, then patch keys | An instrument (see below). |
 | `note <beat> <beats> <inst> <pitch> <velocity 1..127> [legato]` | A note. Pitch is a MIDI number (may be fractional) or a name (`E4`, `F#3`, `Bb2`). |
+| `swing <beat> <ratio> [<grid beats>]` | From `<beat>` on, each pair of grid steps (eighths, `0.5`, unless given) plays with its first step `<ratio>` of the pair long and its second the rest: `0.67` is a triplet feel, `0.5` straight again. Notes written straight swing, start and length; ramps and tempo changes do not move. |
 | `trim <target> gain=<dB>` | Adds to the declared gain of an instrument, a bus, an aux or `master`: a level set where the target is used, not where it is declared. Trims add up. |
 | `ramp <target>.<param> <beat0> <beat1> <from> <to> [lin\|smooth]` | Automation. Target: an instrument, a bus, an aux or `master`. Params: `gain` (dB, all), `cutoff` (octaves, instruments), `pitch` (cents, instruments). A lane holds its last value after a ramp. |
 
@@ -169,6 +170,12 @@ through nested includes.
 include motif.inc at=0  inst=synth_lead:brass_horns
 include motif.inc at=8  inst=synth_lead:brass_trumpets vel=-12
 ```
+
+A pattern written straight swings under a `swing` line in the score
+that places it: `swing 0 0.67` from the top, `swing 32 0.5` to play
+straight from bar 9. The line may come anywhere; it is applied once the
+whole score is read, to every note from its beat to the next `swing`.
+A pattern that is itself written swung should stay under `0.5`.
 
 An instrument without `bus=` plays on the first bus declared, or on
 `main` when the score declares none.

@@ -119,6 +119,13 @@ as BRYX rendered it, within 0.1%.
   the include's scope, last mapping first), and `n` is added to every
   velocity it writes, kept in 1..127. Both end with the file. A score
   without the keys reads as before. The probe is `studio_subst.score`.
+- **Swing.** `swing <beat> <ratio> [<grid>]` is a map like the tempo's;
+  `apply_swing`, after the parse, moves every note's start and end under
+  the entry in force at its beat: within each pair of grid steps the
+  first stretches to `ratio` of the pair and the second shrinks to the
+  rest. Ramps and tempo changes stay. A score without the line is not
+  touched. The probe is `studio_swing.score`, rendered against
+  `studio_swing_hand.score`, the same written by hand.
 
 ## Rules
 

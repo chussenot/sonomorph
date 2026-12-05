@@ -45,6 +45,14 @@ a minor release may do.
 
 ### Added
 
+- `swing <beat> <ratio> [<grid beats>]` in a `.score`: from `<beat>` on,
+  each pair of grid steps (eighths unless given) plays with its first
+  step `<ratio>` of the pair long and the second the rest, so a pattern
+  written straight swings and `0.5` straightens it again (Megablast's
+  P5). Applied to the notes once the score is read; ramps and tempo
+  changes do not move. A score without the line renders as before. The
+  probe `tests/studio_probes/studio_swing.score` renders the same as
+  `studio_swing_hand.score`, the same music written swung by hand.
 - `include <file> inst=<from>:<to> vel=<±n>` in a `.score`: the file's
   notes, ramps and trims on `<from>` play on `<to>`, and `n` is added to
   every velocity it writes (kept in 1 to 127), so one motif file serves
