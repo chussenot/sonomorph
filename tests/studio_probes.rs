@@ -303,3 +303,28 @@ fn a_trim_adds_to_a_declared_gain() {
         );
     }
 }
+
+#[test]
+fn a_repeated_include_places_its_pattern_every_so_many_beats() {
+    let x = probe("studio_repeat");
+    // From beat 1 (0.5 s), the pattern every 4 beats (2 s): A4 then E5.
+    for k in 0..3 {
+        let at = 0.5 + 2.0 * k as f64;
+        let first = cents(pitch(&span(&x, at + 0.1, at + 0.4, None)), 440.0);
+        assert!(
+            first.abs() < 1.0,
+            "repeat {k}: first note {first:+.2} cents"
+        );
+        let second = cents(pitch(&span(&x, at + 1.1, at + 1.4, None)), 660.0);
+        assert!(
+            second.abs() < 3.0,
+            "repeat {k}: second note {second:+.2} cents"
+        );
+        let gap = db(rms(&span(&x, at + 0.6, at + 0.95, None)));
+        assert!(gap < -80.0, "repeat {k}: {gap:.1} dB between its notes");
+    }
+    let before = db(rms(&span(&x, 0.0, 0.45, None)));
+    assert!(before < -80.0, "{before:.1} dB before the first repeat");
+    let after = db(rms(&span(&x, 6.6, 6.95, None)));
+    assert!(after < -80.0, "{after:.1} dB after the last");
+}

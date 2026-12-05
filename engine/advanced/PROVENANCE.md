@@ -110,6 +110,10 @@ as BRYX rendered it, within 0.1%.
   the render reads the summed gain as it always has, so a score without
   the line renders as before and the goldens hold. The probe is
   `studio_trim.score`.
+- **A repeated include.** `include <file> times=<n> every=<beats>` reads
+  the file `n` times, the k-th placed `k * every` beats after `at=`. The
+  placement is the one `at=` already makes; a score without the keys
+  reads once as before. The probe is `studio_repeat.score`.
 
 ## Rules
 

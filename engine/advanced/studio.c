@@ -550,9 +550,13 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
         join(s, dir, tok[1], p, sizeof p);
         /* SONOMORPH: a pattern is a file of notes written from beat 0;
          * `at=` and `transpose=` place it. They add up through nested
-         * includes and end with the file. */
+         * includes and end with the file. `times=<n> every=<beats>` reads
+         * the file n times, the k-th placed `every` beats later than the
+         * one before: a bar repeated without a file per repeat. */
         double at = s->at;
         float transpose = s->transpose;
+        double placed = at, every = 0;
+        int times = 1;
         for (int i = 2; i < nt; i++) {
             char *eq = strchr(tok[i], '=');
             char *end;
@@ -560,11 +564,22 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
             *eq = 0;
             double v = strtod(eq + 1, &end);
             if (end == eq + 1 || *end) return fail(s, file, ln, "bad number", eq + 1);
-            if (!strcmp(tok[i], "at")) s->at = at + v;
+            if (!strcmp(tok[i], "at")) placed = at + v;
             else if (!strcmp(tok[i], "transpose")) s->transpose = transpose + (float)v;
-            else return fail(s, file, ln, "unknown include key", tok[i]);
+            else if (!strcmp(tok[i], "times")) {
+                times = (int)v;
+                if (times < 1 || (double)times != v) return fail(s, file, ln, "times needs a count of 1 or more", eq + 1);
+            } else if (!strcmp(tok[i], "every")) {
+                every = v;
+                if (every <= 0) return fail(s, file, ln, "every needs beats above 0", eq + 1);
+            } else return fail(s, file, ln, "unknown include key", tok[i]);
         }
-        int rc = parse_file(s, p, depth + 1);
+        if (times > 1 && every <= 0) return fail(s, file, ln, "times needs every=<beats>", NULL);
+        int rc = 0;
+        for (int k = 0; k < times && !rc; k++) {
+            s->at = placed + k * every;
+            rc = parse_file(s, p, depth + 1);
+        }
         s->at = at;
         s->transpose = transpose;
         return rc;
