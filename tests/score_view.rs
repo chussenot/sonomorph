@@ -428,3 +428,24 @@ fn the_whole_library_fits_in_one_score() {
     // quotes this count, so a palette that grows updates both.
     assert_eq!(score.instruments().len(), 47);
 }
+
+#[test]
+fn a_master_limiter_is_sample_peak_or_true_peak_and_the_last_key_wins() {
+    let sample = Score::open(probe("studio_limiter.score")).unwrap();
+    assert_eq!(sample.limit_db(), Some(-1.0));
+    assert!(!sample.limit_true_peak());
+    let tp = Score::open(probe("studio_limiter_tp.score")).unwrap();
+    assert_eq!(tp.limit_db(), Some(-1.0));
+    assert!(tp.limit_true_peak());
+    let dir = Scratch::new("limit-keys");
+    let both = Score::open(dir.write(
+        "both.score",
+        "score 1\nlength 4\nmaster limit=-1 limit_tp=-2\n",
+    ))
+    .unwrap();
+    assert_eq!(both.limit_db(), Some(-2.0));
+    assert!(both.limit_true_peak());
+    let none = Score::open(dir.write("none.score", "score 1\nlength 4\n")).unwrap();
+    assert_eq!(none.limit_db(), None);
+    assert!(!none.limit_true_peak());
+}

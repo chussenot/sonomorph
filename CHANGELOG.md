@@ -45,6 +45,17 @@ a minor release may do.
 
 ### Added
 
+- `master limit_tp=<ceiling dBTP>` in a `.score`: the master limiter
+  with a true-peak detector, which holds the peaks a converter draws
+  between samples under the ceiling too, measured on a 4x oversampled
+  copy as ITU-R BS.1770 does (the review's P1 for Megablast). `limit=`
+  keeps its sample-peak meaning and every render with it stays as it
+  was; the two are one or the other, the last written wins. The
+  true-peak limiter's latency is 5.5 ms against 5 ms. `Score::
+  limit_true_peak` says which a score has. The probe
+  `tests/studio_probes/studio_limiter_tp.score` holds -1 dBTP under hats
+  and a high lead pushed 24 dB too hot, where `limit=-1` lets +0.1 dBTP
+  through.
 - A score may declare 64 instruments (was 48) and 12 buses (was 8). M
   Studio's Filament used 46 and 8. A score within the old limits renders
   as before.

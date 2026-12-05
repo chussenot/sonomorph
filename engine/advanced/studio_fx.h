@@ -141,14 +141,32 @@ float st_comp_gain_reduction_db(const StComp *c);
 /* ------------------------------------------------------------------ */
 /* Lookahead limiter.                                                  */
 
+/* SONOMORPH: the true-peak detector's polyphase interpolator: ST_TP_OVER
+ * phases of up to ST_TP_TAPS taps (odd) from a prototype of
+ * ST_TP_OVER * (ST_TP_TAPS - 1) + 1 taps; its delay is ST_TP_DELAY
+ * frames. */
+#define ST_TP_OVER 4
+#define ST_TP_TAPS 49
+#define ST_TP_DELAY ((ST_TP_TAPS - 1) / 2)
+
 typedef struct {
     float rate;
     float ceiling;                /* linear */
-    int look;                     /* lookahead = latency, frames */
+    int look;                     /* lookahead, frames: the detector's window */
+    int delay;                    /* audio delay = latency: look, plus
+                                   * ST_TP_DELAY for a true-peak detector */
+    int tp;                       /* SONOMORPH: 1 = true-peak detector */
     double rel_coef;
-    /* audio delay line (look frames, per channel) */
+    /* audio delay line (delay frames, per channel) */
     float *dl_l, *dl_r;
     int dl_pos;
+    /* SONOMORPH: true-peak detector: the last ST_TP_TAPS input frames and
+     * the interpolating phases (phase 0 has ST_TP_TAPS taps, the others
+     * one fewer) */
+    float *tp_l, *tp_r;
+    int tp_pos;
+    float fir[ST_TP_OVER][ST_TP_TAPS];
+    int ntap[ST_TP_OVER];
     /* sliding minimum of the required gain over look + 1 frames: a
      * monotonic deque in a ring of look + 1 slots */
     long long *dq_idx;
@@ -167,9 +185,16 @@ typedef struct {
 /* ceiling_db (e.g. -1), lookahead and release in seconds. 0 ok, -1 error. */
 int st_limiter_init(StLimiter *lm, float rate, float ceiling_db, float lookahead,
                     float release);
+/* SONOMORPH: the same with a choice of detector. true_peak = 0 is the
+ * sample peak, as st_limiter_init; 1 measures the peak between samples
+ * too, on an oversampled copy (ITU-R BS.1770's method), so ceiling_db
+ * is in dBTP and the latency grows by ST_TP_DELAY frames. */
+int st_limiter_init_tp(StLimiter *lm, float rate, float ceiling_db, float lookahead,
+                       float release, int true_peak);
 void st_limiter_free(StLimiter *lm);
 /* In place; the output is the input delayed by st_limiter_latency frames
- * with its sample peaks held at or below the ceiling. */
+ * with its sample peaks (true peaks, for a true-peak detector) held at or
+ * below the ceiling. */
 void st_limiter_process(StLimiter *lm, float *l, float *r, int n);
 int st_limiter_latency(const StLimiter *lm);
 

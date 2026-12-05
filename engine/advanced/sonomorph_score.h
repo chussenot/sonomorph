@@ -38,6 +38,7 @@ typedef struct {
     int input_count;
     int has_limit;
     float limit_db;
+    int limit_true_peak;    /* limit_db is a true-peak ceiling (limit_tp=) */
     float master_gain_db;
 } SonoScoreInfo;
 

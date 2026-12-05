@@ -673,12 +673,55 @@ float st_comp_gain_reduction_db(const StComp *c)
  * down by the time the peak leaves the delay line, by construction. The
  * final clamp exists only as a guard and counts its uses (tests expect
  * zero).
+ *
+ * SONOMORPH: the true-peak detector. A sample peak misses the peak a
+ * converter's reconstruction filter draws between two samples (up to
+ * about 3 dB over, for a tone near a quarter of the rate). With true_peak
+ * set, step 1 measures |x| on an oversampled copy as well: a windowed-
+ * sinc interpolator read as ST_TP_OVER polyphase filters gives the
+ * values between each pair of frames (ITU-R BS.1770-4, Annex 2, measures
+ * true peak the same way, at 4x). The interpolator reports frame n - d
+ * (d = ST_TP_DELAY) at index n, so r[n] now describes the audio at
+ * n - d, and the audio is delayed d frames more (D = L + d): the output
+ * at n is the input from n - D, whose r lands at index n - L, which
+ * every window in the box includes exactly as before. The sample itself
+ * is in the max, so the sample peaks stay under the ceiling too and the
+ * clamp still counts zero.
  */
 
 int st_limiter_init(StLimiter *lm, float rate, float ceiling_db, float lookahead,
                     float release)
 {
-    size_t win, bytes;
+    return st_limiter_init_tp(lm, rate, ceiling_db, lookahead, release, 0);
+}
+
+/* SONOMORPH: the interpolator's taps: a sinc with its zeros one frame
+ * apart (the input's Nyquist as cutoff) under a Blackman window, each
+ * phase scaled to unit sum so a steady level reads exactly. */
+static void tp_design(StLimiter *lm)
+{
+    const int n = ST_TP_OVER * (ST_TP_TAPS - 1) + 1, c = ST_TP_OVER * ST_TP_DELAY;
+    const double pi = 3.14159265358979323846;
+    for (int p = 0; p < ST_TP_OVER; p++) {
+        double sum = 0.0;
+        int k = 0;
+        for (int i = p; i < n; i += ST_TP_OVER, k++) {
+            double x = (double)(i - c) / ST_TP_OVER;
+            double sinc = x == 0.0 ? 1.0 : sin(pi * x) / (pi * x);
+            double w = 0.42 - 0.5 * cos(2.0 * pi * i / (n - 1)) +
+                       0.08 * cos(4.0 * pi * i / (n - 1));
+            lm->fir[p][k] = (float)(sinc * w);
+            sum += sinc * w;
+        }
+        lm->ntap[p] = k;
+        for (int j = 0; j < k; j++) lm->fir[p][j] = (float)(lm->fir[p][j] / sum);
+    }
+}
+
+int st_limiter_init_tp(StLimiter *lm, float rate, float ceiling_db, float lookahead,
+                       float release, int true_peak)
+{
+    size_t win, dl, bytes;
     char *m;
     if (!lm) return -1;
     memset(lm, 0, sizeof(*lm));
@@ -686,11 +729,15 @@ int st_limiter_init(StLimiter *lm, float rate, float ceiling_db, float lookahead
     lm->rate = rate;
     lm->ceiling = st_db_to_gain(ceiling_db);
     lm->look = (int)lroundf(lookahead * rate);
+    lm->tp = true_peak ? 1 : 0;
+    lm->delay = lm->look + (lm->tp ? ST_TP_DELAY : 0);
     lm->rel_coef = release > 0.0f ? 1.0 - exp(-1.0 / ((double)release * rate)) : 1.0;
     win = (size_t)lm->look + 1;
+    dl = (size_t)lm->delay + 1;
     /* doubles first, then the 8-byte indices, then floats: all aligned */
     bytes = win * sizeof(double) + win * sizeof(long long) +
-            win * sizeof(float) + 2 * win * sizeof(float);
+            win * sizeof(float) + 2 * dl * sizeof(float) +
+            2 * ST_TP_TAPS * sizeof(float);
     m = calloc(1, bytes);
     if (!m) {
         memset(lm, 0, sizeof(*lm));
@@ -704,8 +751,13 @@ int st_limiter_init(StLimiter *lm, float rate, float ceiling_db, float lookahead
     lm->dq_val = (float *)(void *)m;
     m += win * sizeof(float);
     lm->dl_l = (float *)(void *)m;
-    m += win * sizeof(float);
+    m += dl * sizeof(float);
     lm->dl_r = (float *)(void *)m;
+    m += dl * sizeof(float);
+    lm->tp_l = (float *)(void *)m;
+    m += ST_TP_TAPS * sizeof(float);
+    lm->tp_r = (float *)(void *)m;
+    if (lm->tp) tp_design(lm);
     lm->env = 1.0;
     for (size_t i = 0; i < win; i++) lm->box[i] = 1.0;
     lm->box_sum = (double)win;
@@ -721,20 +773,50 @@ void st_limiter_free(StLimiter *lm)
 
 int st_limiter_latency(const StLimiter *lm)
 {
-    return lm->look;
+    return lm->delay;
+}
+
+/* SONOMORPH: the peak of one channel's frame ST_TP_DELAY back and the
+ * ST_TP_OVER - 1 points interpolated after it; `h` is the channel's
+ * history ring, newest at pos - 1. */
+static float tp_peak(const StLimiter *lm, const float *h, int pos)
+{
+    float pk = fabsf(h[(pos - 1 - ST_TP_DELAY + ST_TP_TAPS) % ST_TP_TAPS]);
+    for (int p = 0; p < ST_TP_OVER; p++) {
+        double y = 0.0;
+        for (int k = 0; k < lm->ntap[p]; k++)
+            y += (double)lm->fir[p][k] * h[(pos - 1 - k + ST_TP_TAPS) % ST_TP_TAPS];
+        if (fabs(y) > pk) pk = (float)fabs(y);
+    }
+    return pk;
 }
 
 void st_limiter_process(StLimiter *lm, float *l, float *r, int n)
 {
     const int win = lm->look + 1;
-    const float ceil_safe = lm->ceiling * (1.0f - 1e-6f);
+    /* SONOMORPH: a true-peak detector aims 0.1 dB under the ceiling: the
+     * gain moves within the lookahead, and the points between the frames
+     * it was computed for ride a hair over (measured 0.08 dB on the probe) */
+    const float ceil_safe = lm->ceiling * (lm->tp ? 0.98855f : 1.0f - 1e-6f);
     for (int i = 0; i < n; i++) {
         float xl = l[i], xr = r[i], pk, req, dlx, drx, yl, yr;
         double g;
         int back;
 
-        /* 1. required gain for this frame */
-        pk = fabsf(xl) > fabsf(xr) ? fabsf(xl) : fabsf(xr);
+        /* 1. required gain for this frame (SONOMORPH: or, for a true-peak
+         * detector, for the frame ST_TP_DELAY back and the points between
+         * it and the next) */
+        if (lm->tp) {
+            float pl, pr;
+            lm->tp_l[lm->tp_pos] = xl;
+            lm->tp_r[lm->tp_pos] = xr;
+            if (++lm->tp_pos >= ST_TP_TAPS) lm->tp_pos = 0;
+            pl = tp_peak(lm, lm->tp_l, lm->tp_pos);
+            pr = tp_peak(lm, lm->tp_r, lm->tp_pos);
+            pk = pl > pr ? pl : pr;
+        } else {
+            pk = fabsf(xl) > fabsf(xr) ? fabsf(xl) : fabsf(xr);
+        }
         req = pk > ceil_safe ? ceil_safe / pk : 1.0f;
 
         /* 2. sliding minimum over the last look + 1 frames */
@@ -771,13 +853,13 @@ void st_limiter_process(StLimiter *lm, float *l, float *r, int n)
         g = lm->box_sum / win;
         if (g > 1.0) g = 1.0;
 
-        /* the audio, delayed by `look` frames */
-        if (lm->look > 0) {
+        /* the audio, delayed by `delay` frames */
+        if (lm->delay > 0) {
             dlx = lm->dl_l[lm->dl_pos];
             drx = lm->dl_r[lm->dl_pos];
             lm->dl_l[lm->dl_pos] = xl;
             lm->dl_r[lm->dl_pos] = xr;
-            if (++lm->dl_pos >= lm->look) lm->dl_pos = 0;
+            if (++lm->dl_pos >= lm->delay) lm->dl_pos = 0;
         } else {
             dlx = xl;
             drx = xr;

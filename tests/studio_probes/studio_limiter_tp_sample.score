@@ -1,0 +1,29 @@
+# Studio probe: studio_limiter_tp.score through the sample-peak limiter
+# (limit=-1) instead: its true peak leaks over the ceiling, which is why
+# limit_tp= exists.
+score 1
+tempo 0 140
+length 8
+tail 0.5
+include @library/instruments/desk.inc
+include @library/instruments/electronic.inc
+include @library/instruments/drumkit.inc
+master gain=24 comp=-16:1.6:0.03:0.35 limit=-1
+note 0 0.25 kit_hat C5 127
+note 0.5 0.25 kit_hat C5 127
+note 1 0.25 kit_hat_open C5 127
+note 1.5 0.25 kit_hat C5 127
+note 2 0.25 kit_hat C5 127
+note 2.5 0.25 kit_hat C5 127
+note 3 0.25 kit_hat_open C5 127
+note 3.5 0.25 kit_hat C5 127
+note 1 0.25 kit_clap C4 127
+note 3 0.25 kit_clap C4 127
+note 0 0.5 synth_lead C7 127
+note 0.5 0.5 synth_lead E7 127
+note 1 0.5 synth_lead G7 127
+note 1.5 0.5 synth_lead B7 127
+note 2 0.5 synth_lead C7 127
+note 2.5 0.5 synth_lead E7 127
+note 3 0.5 synth_lead G7 127
+note 3.5 0.5 synth_lead B7 127
