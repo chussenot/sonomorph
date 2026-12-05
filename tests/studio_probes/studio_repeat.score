@@ -1,0 +1,10 @@
+# Studio probe: `include ... times= every=` repeats a pattern. The same two
+# notes (A4 then E5, two beats apart) three times, four beats apart, from
+# beat 1: as `studio_pattern.score` writes with three include lines, this
+# writes with one. 120 BPM: a beat is 0.5 s.
+score 1
+tempo 0 120
+length 14
+tail 0.5
+inst sine synth wave=sine attack=0.01 decay=0 sustain=1 release=0.03
+include patterns/two_notes.inc at=1 times=3 every=4

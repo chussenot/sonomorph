@@ -313,3 +313,31 @@ fn a_trim_is_in_the_view_and_needs_its_target_declared() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_repeated_include_counts_its_notes_per_repeat_and_lists_the_file_once() {
+    let score = Score::open(probe("studio_repeat.score")).unwrap();
+    assert_eq!(score.note_count(), 6, "two notes, three times");
+    let includes = score
+        .inputs()
+        .iter()
+        .filter(|i| i.kind == InputKind::Include)
+        .count();
+    assert_eq!(includes, 1);
+
+    let dir = Scratch::new("repeat");
+    let pattern = probe("patterns/two_notes.inc");
+    let pattern = pattern.display();
+    for (keys, expect) in [
+        ("times=3", "times needs every"),
+        ("times=0 every=4", "times needs a count"),
+        ("times=2 every=0", "every needs beats"),
+    ] {
+        let text = format!("score 1\nlength 8\ninst sine synth\ninclude {pattern} {keys}\n");
+        let path = dir.write("bad.score", &text);
+        match Score::open(&path) {
+            Err(RenderError::Score(why)) => assert!(why.contains(expect), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}

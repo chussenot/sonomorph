@@ -100,7 +100,7 @@ sharp: `F#3`).
 | `loop on` | Render warm-up passes and keep the last: the seam carries the end's tails (reverb, delay, releases) into the start. |
 | `tail <seconds>` | Extra render after the end (not a loop). |
 | `seed <n>` | The seed for every voice's randomness. |
-| `include <path> [at=<beat>] [transpose=<semitones>]` | Another file: an instrument library, or a pattern placed in time (see Patterns). |
+| `include <path> [at=<beat>] [transpose=<semitones>] [times=<n> every=<beats>]` | Another file: an instrument library, or a pattern placed in time, once or `times` times `every` beats apart (see Patterns). |
 | `aux <name> reverb preset=room\|stage\|hall\|long [rt60= predelay= size= damping= lowcut= width= mod=] [gain=<dB>]` | A reverb return. |
 | `aux <name> delay time=<beats> [time_r=<beats>] feedback= [pingpong=1] [lowcut=<Hz>] [highcut=<Hz>] [gain=<dB>]` | A delay return. |
 | `bus <name> [gain=<dB>] [hpf=<Hz>] [lowshelf=<Hz>:<dB>] [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>] [comp=<threshold dB>:<ratio>:<attack s>:<release s>[:<makeup dB>]] [key=<instrument>] [send=<aux>:<dB>]...` | A group bus: EQ, a compressor (keyed by an instrument's notes for sidechain ducking), sends. |
@@ -150,6 +150,15 @@ nested includes, so a four-bar phrase built from bar patterns can itself
 be placed and transposed. A file is transposed whole: keep drums, whose
 notes are not pitches, in a pattern apart from the parts that follow the
 harmony. Includes nest four deep.
+
+A bar that repeats is included once with `times=` and `every=`: the file
+is read `times` times, each placed `every` beats after the one before,
+starting at `at=`. `include drums_bar.inc times=8 every=4` is eight bars
+of the pattern. A file read this way holds notes and ramps, not
+declarations: an instrument it declared would be declared twice.
+
+An instrument without `bus=` plays on the first bus declared, or on
+`main` when the score declares none.
 
 A score longer than a few patterns is better written by a program that
 prints it: the format is plain enough that this takes no library.

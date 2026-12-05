@@ -45,6 +45,11 @@ a minor release may do.
 
 ### Added
 
+- `include <file> times=<n> every=<beats>` in a `.score`: the file is
+  read `n` times, each placed `every` beats after the one before, from
+  `at=`; a bar that repeats no longer needs a file per repeat
+  (Megablast's P4). A score without the keys reads as before. The probe
+  is `tests/studio_probes/studio_repeat.score`.
 - `trim <target> gain=<dB>` in a `.score`: adds to the declared gain of
   an instrument, a bus, an aux or `master`, so a cue sets a level that a
   shared file declared without a held `ramp` or a second declaration
