@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-05
+
 ### Fixed
 
 - chip8: the key of a score (`K:`) is read as ABC writes it. A flat
