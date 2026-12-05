@@ -71,6 +71,7 @@
 
 /* SONOMORPH: the views over a parsed score (sonomorph_score.h). */
 #include "sonomorph_score.h"
+#include "sonomorph_studio.h"
 
 #define MAX_INST 48
 #define MAX_BUS 8
@@ -100,6 +101,7 @@ typedef struct {
     StSynthPatch synth;
     StSamplerPatch samp;
     StSampleSet *set;
+    int set_borrowed;       /* SONOMORPH: lent by a set source, not ours to free */
     char sfz[512];
     int bus;
     float gain_db, pan;
@@ -198,6 +200,12 @@ typedef struct {
     /* SONOMORPH: where a path written @library/... resolves (empty: such
      * a path is read as written, and fails to open). */
     char library[512];
+    /* SONOMORPH: where files and sample maps come from (sonomorph_studio.h);
+     * NULL for the file system and a load per studio. */
+    StFileSource files;
+    void *files_ctx;
+    SonoSetSource sets;
+    void *sets_ctx;
     /* SONOMORPH: where the file being read is placed (`include ... at=
      * transpose=`): added to every beat and every pitch it writes. Zero
      * outside such an include, so a score without them reads as before. */
@@ -725,23 +733,53 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
     return fail(s, file, ln, "unknown line", cmd);
 }
 
+/* SONOMORPH: the file being parsed, on disk or in the program's bytes. */
+typedef struct {
+    FILE *f;
+    const unsigned char *mem;
+    size_t left;
+} Reader;
+
+/* One line, as fgets reads it: at most n-1 characters, through the
+ * newline; 0 at the end. */
+static int read_line(Reader *r, char *line, size_t n)
+{
+    if (r->f) return fgets(line, (int)n, r->f) != NULL;
+    if (!r->left) return 0;
+    size_t i = 0;
+    while (i + 1 < n && r->left) {
+        char c = (char)*r->mem++;
+        r->left--;
+        line[i++] = c;
+        if (c == '\n') break;
+    }
+    line[i] = 0;
+    return 1;
+}
+
 static int parse_file(Score *s, const char *path, int depth)
 {
-    FILE *f = fopen(path, "r");
-    if (!f) return fail(s, path, 0, "cannot open", NULL);
+    Reader r = { NULL, NULL, 0 };
+    if (s->files) {
+        r.mem = s->files(s->files_ctx, path, &r.left);
+        if (!r.mem) return fail(s, path, 0, "not among the program's files", NULL);
+    } else {
+        r.f = fopen(path, "r");
+        if (!r.f) return fail(s, path, 0, "cannot open", NULL);
+    }
     if (add_input(s, path, depth ? SONO_INPUT_INCLUDE : SONO_INPUT_SCORE)) {
-        fclose(f);
+        if (r.f) fclose(r.f);
         return fail(s, path, 0, "out of memory", NULL);
     }
     char dir[512];
     dir_of(path, dir, sizeof dir);
     char line[4096];
     int ln = 0, rc = 0;
-    while (!rc && fgets(line, sizeof line, f)) {
+    while (!rc && read_line(&r, line, sizeof line)) {
         ln++;
         rc = parse_line(s, path, ln, dir, line, depth);
     }
-    fclose(f);
+    if (r.f) fclose(r.f);
     return rc;
 }
 
@@ -825,10 +863,12 @@ static void free_score(Score *s)
     for (int i = 0; i < s->ninst; i++) {
         /* sets are shared between instruments naming the same map */
         StSampleSet *set = s->inst[i].set;
+        int borrowed = s->inst[i].set_borrowed;
         if (!set) continue;
         for (int j = i; j < s->ninst; j++)
             if (s->inst[j].set == set) s->inst[j].set = NULL;
-        st_sampleset_free(set);
+        /* SONOMORPH: a set a source lent is the source's to free */
+        if (!borrowed) st_sampleset_free(set);
     }
     for (int i = 0; i < s->naux; i++) {
         if (!s->aux[i].ready) continue;
@@ -1029,7 +1069,7 @@ void st_studio_close(StStudio *st)
 enum { OPEN_RENDER = 0, OPEN_LIVE = 1, OPEN_LIVE_LOOP = 2 };
 
 static StStudio *studio_open(const char *path, int rate, const char *library, int live,
-                             char *err, size_t errlen)
+                             const SonoSources *src, char *err, size_t errlen)
 {
     StStudio *st = calloc(1, sizeof *st);
     if (!st) {
@@ -1038,6 +1078,12 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
     }
     Score *const sp = &st->s;
     if (library) snprintf(sp->library, sizeof sp->library, "%s", library);
+    if (src) {
+        sp->files = src->files;
+        sp->files_ctx = src->files_ctx;
+        sp->sets = src->sets;
+        sp->sets_ctx = src->sets_ctx;
+    }
 
     sp->err = err;
     sp->errlen = errlen;
@@ -1072,11 +1118,22 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
         if (in->poly < 1) in->poly = 1;
         if (in->kind != KIND_SAMPLER) continue;
         for (int j = 0; j < i; j++)
-            if (sp->inst[j].kind == KIND_SAMPLER && !strcmp(sp->inst[j].sfz, in->sfz)) in->set = sp->inst[j].set;
+            if (sp->inst[j].kind == KIND_SAMPLER && !strcmp(sp->inst[j].sfz, in->sfz)) {
+                in->set = sp->inst[j].set;
+                in->set_borrowed = sp->inst[j].set_borrowed;
+            }
         if (!in->set) {
             char e[256];
-            in->set = st_sfz_load(in->sfz, e, sizeof e);
-            if (!in->set) { fail(sp, path, 0, "cannot load sample map:", e); goto fail; }
+            e[0] = 0;
+            /* SONOMORPH: a set source lends the set; else it is ours, read
+             * from the file source if there is one. */
+            if (sp->sets) {
+                in->set = (StSampleSet *)sp->sets(sp->sets_ctx, in->sfz, e, sizeof e);
+                in->set_borrowed = 1;
+            } else {
+                in->set = st_sfz_load_from(in->sfz, sp->files, sp->files_ctx, e, sizeof e);
+            }
+            if (!in->set) { fail(sp, path, 0, "cannot load sample map:", e[0] ? e : in->sfz); goto fail; }
         }
     }
     /* Buses (EQ was set at parse time at the score's rate) and effects. */
@@ -1206,17 +1263,25 @@ fail:
 
 StStudio *st_studio_open(const char *path, int rate, const char *library, char *err, size_t errlen)
 {
-    return studio_open(path, rate, library, OPEN_RENDER, err, errlen);
+    return studio_open(path, rate, library, OPEN_RENDER, NULL, err, errlen);
 }
 
 StStudio *st_studio_open_live(const char *path, int rate, const char *library, char *err, size_t errlen)
 {
-    return studio_open(path, rate, library, OPEN_LIVE, err, errlen);
+    return studio_open(path, rate, library, OPEN_LIVE, NULL, err, errlen);
 }
 
 StStudio *st_studio_open_live_loop(const char *path, int rate, const char *library, char *err, size_t errlen)
 {
-    return studio_open(path, rate, library, OPEN_LIVE_LOOP, err, errlen);
+    return studio_open(path, rate, library, OPEN_LIVE_LOOP, NULL, err, errlen);
+}
+
+/* SONOMORPH: sonomorph_studio.h. */
+StStudio *sono_studio_open_ex(const char *path, int rate, const char *library, int how,
+                              const SonoSources *sources, char *err, size_t errlen)
+{
+    int live = how == SONO_OPEN_LIVE ? OPEN_LIVE : how == SONO_OPEN_LIVE_LOOP ? OPEN_LIVE_LOOP : OPEN_RENDER;
+    return studio_open(path, rate, library, live, sources, err, errlen);
 }
 
 int st_studio_count(const StStudio *st, int target)

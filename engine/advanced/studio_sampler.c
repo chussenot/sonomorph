@@ -25,6 +25,7 @@ struct StSampleSet {
     int nregions, region_cap;
     float **buffers; /* every audio buffer the regions point into */
     int nbuffers, buffer_cap;
+    size_t bytes;    /* SONOMORPH: what the buffers hold, in all */
 };
 
 StSampleSet *st_sampleset_new(void)
@@ -49,6 +50,11 @@ int st_sampleset_region_count(const StSampleSet *s)
     return s ? s->nregions : 0;
 }
 
+size_t st_sampleset_bytes(const StSampleSet *s)
+{
+    return s ? s->bytes : 0;
+}
+
 const StRegion *st_sampleset_region(const StSampleSet *s, int i)
 {
     if (!s || i < 0 || i >= s->nregions)
@@ -56,8 +62,9 @@ const StRegion *st_sampleset_region(const StSampleSet *s, int i)
     return &s->regions[i];
 }
 
-/* Takes ownership of `buf` (malloc'd). Returns 0 on success. */
-static int set_adopt_buffer(StSampleSet *s, float *buf)
+/* Takes ownership of `buf` (malloc'd, `frames` long). Returns 0 on
+ * success. */
+static int set_adopt_buffer(StSampleSet *s, float *buf, int frames)
 {
     if (s->nbuffers == s->buffer_cap) {
         int cap = s->buffer_cap ? s->buffer_cap * 2 : 16;
@@ -68,6 +75,7 @@ static int set_adopt_buffer(StSampleSet *s, float *buf)
         s->buffer_cap = cap;
     }
     s->buffers[s->nbuffers++] = buf;
+    s->bytes += (size_t)frames * sizeof(float);
     return 0;
 }
 
@@ -129,7 +137,7 @@ int st_sampleset_add_region(StSampleSet *s, const StRegion *r_template,
     if (!copy)
         return -1;
     memcpy(copy, data, (size_t)frames * sizeof(float));
-    if (set_adopt_buffer(s, copy) != 0) {
+    if (set_adopt_buffer(s, copy, frames) != 0) {
         free(copy);
         return -1;
     }
@@ -178,6 +186,13 @@ typedef struct {
     StSampleSet *set;
     char *err;
     size_t errlen;
+    /* SONOMORPH: where bytes come from (NULL: the file system), and, for
+     * st_sfz_samples, what to tell about each region's sample instead of
+     * decoding it. */
+    StFileSource files;
+    void *files_ctx;
+    void (*each)(void *ctx, const char *path);
+    void *each_ctx;
 } SfzParser;
 
 static int sfz_fail(SfzParser *p, int line, const char *fmt, const char *arg)
@@ -377,8 +392,18 @@ static int sfz_sample(SfzParser *p, int line, const char *path, int *buffer,
     }
     if (!ends_with_ci(path, ".flac"))
         return sfz_fail(p, line, "only FLAC samples are supported: %s", path);
-    pcm = drflac_open_file_and_read_pcm_frames_f32(path, &channels, &sr,
-                                                    &total, NULL);
+    if (p->files) {
+        /* SONOMORPH: from the program's bytes. */
+        size_t len = 0;
+        const unsigned char *bytes = p->files(p->files_ctx, path, &len);
+        if (!bytes)
+            return sfz_fail(p, line, "not among the program's files: %s", path);
+        pcm = drflac_open_memory_and_read_pcm_frames_f32(bytes, len, &channels, &sr,
+                                                          &total, NULL);
+    } else {
+        pcm = drflac_open_file_and_read_pcm_frames_f32(path, &channels, &sr,
+                                                        &total, NULL);
+    }
     if (!pcm)
         return sfz_fail(p, line, "cannot read FLAC sample: %s", path);
     if (channels == 0 || sr == 0 || total == 0 || total > 0x7fffffff) {
@@ -399,7 +424,7 @@ static int sfz_sample(SfzParser *p, int line, const char *path, int *buffer,
         mono[i] = acc / (float)channels;
     }
     drflac_free(pcm, NULL);
-    if (set_adopt_buffer(p->set, mono) != 0) {
+    if (set_adopt_buffer(p->set, mono, (int)total) != 0) {
         free(mono);
         return sfz_fail(p, line, "out of memory decoding %s", path);
     }
@@ -471,6 +496,12 @@ static int sfz_flush_region(SfzParser *p)
         if (*c == '\\')
             *c = '/';
 
+    if (p->each) { /* SONOMORPH: listing, not loading */
+        if (!ends_with_ci(full, ".flac"))
+            return sfz_fail(p, p->region_line, "only FLAC samples are supported: %s", full);
+        p->each(p->each_ctx, full);
+        return 0;
+    }
     if (sfz_sample(p, p->region_line, full, &buffer, &frames, &rate) != 0)
         return -1;
     m.r.data = p->set->buffers[buffer];
@@ -584,12 +615,60 @@ static int sfz_line(SfzParser *p, int line, char *s)
     }
 }
 
-StSampleSet *st_sfz_load(const char *sfz_path, char *err, size_t errlen)
+/* SONOMORPH: the map's text, from `files` or the file system, NUL-
+ * terminated and the caller's to free; NULL with the parser's error set. */
+static char *sfz_read_text(SfzParser *p, const char *sfz_path)
+{
+    char *text;
+    if (p->files) {
+        size_t len = 0;
+        const unsigned char *bytes = p->files(p->files_ctx, sfz_path, &len);
+        if (!bytes) {
+            sfz_fail(p, 0, "not among the program's files", NULL);
+            return NULL;
+        }
+        text = malloc(len + 1);
+        if (!text) {
+            sfz_fail(p, 0, "out of memory", NULL);
+            return NULL;
+        }
+        memcpy(text, bytes, len);
+        text[len] = '\0';
+        return text;
+    } else {
+        FILE *f = fopen(sfz_path, "rb");
+        long size;
+        if (!f) {
+            sfz_fail(p, 0, "cannot open the map", NULL);
+            return NULL;
+        }
+        if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 0 ||
+            fseek(f, 0, SEEK_SET) != 0) {
+            fclose(f);
+            sfz_fail(p, 0, "cannot read the map", NULL);
+            return NULL;
+        }
+        text = malloc((size_t)size + 1);
+        if (!text || fread(text, 1, (size_t)size, f) != (size_t)size) {
+            fclose(f);
+            free(text);
+            sfz_fail(p, 0, "cannot read the map", NULL);
+            return NULL;
+        }
+        fclose(f);
+        text[size] = '\0';
+        return text;
+    }
+}
+
+/* The loader (st_sfz_load, st_sfz_load_from) and the lister
+ * (st_sfz_samples) are one parse; `each` set means list. */
+static StSampleSet *sfz_run(const char *sfz_path, StFileSource files, void *files_ctx,
+                            void (*each)(void *ctx, const char *path), void *each_ctx,
+                            char *err, size_t errlen)
 {
     SfzParser *p;
-    FILE *f;
     char *text = NULL, *s, *next;
-    long size;
     int line = 1, ok = 0;
     const char *slash;
 
@@ -605,6 +684,10 @@ StSampleSet *st_sfz_load(const char *sfz_path, char *err, size_t errlen)
     p->err = err;
     p->errlen = errlen;
     p->level = -2; /* opcodes before any header are ignored */
+    p->files = files;
+    p->files_ctx = files_ctx;
+    p->each = each;
+    p->each_ctx = each_ctx;
 
     slash = strrchr(sfz_path, '/');
     {
@@ -622,25 +705,9 @@ StSampleSet *st_sfz_load(const char *sfz_path, char *err, size_t errlen)
         p->dir[n] = '\0';
     }
 
-    f = fopen(sfz_path, "rb");
-    if (!f) {
-        sfz_fail(p, 0, "cannot open the map", NULL);
+    text = sfz_read_text(p, sfz_path);
+    if (!text)
         goto done;
-    }
-    if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 0 ||
-        fseek(f, 0, SEEK_SET) != 0) {
-        fclose(f);
-        sfz_fail(p, 0, "cannot read the map", NULL);
-        goto done;
-    }
-    text = malloc((size_t)size + 1);
-    if (!text || fread(text, 1, (size_t)size, f) != (size_t)size) {
-        fclose(f);
-        sfz_fail(p, 0, "cannot read the map", NULL);
-        goto done;
-    }
-    fclose(f);
-    text[size] = '\0';
 
     p->set = st_sampleset_new();
     if (!p->set) {
@@ -663,7 +730,7 @@ StSampleSet *st_sfz_load(const char *sfz_path, char *err, size_t errlen)
     }
     if (sfz_flush_region(p) != 0)
         goto done;
-    if (p->set->nregions == 0) {
+    if (!p->each && p->set->nregions == 0) {
         sfz_fail(p, 0, "no <region> in the map", NULL);
         goto done;
     }
@@ -684,6 +751,40 @@ done:
         }
         return set;
     }
+}
+
+StSampleSet *st_sfz_load(const char *sfz_path, char *err, size_t errlen)
+{
+    return sfz_run(sfz_path, NULL, NULL, NULL, NULL, err, errlen);
+}
+
+StSampleSet *st_sfz_load_from(const char *sfz_path, StFileSource files, void *files_ctx,
+                              char *err, size_t errlen)
+{
+    return sfz_run(sfz_path, files, files_ctx, NULL, NULL, err, errlen);
+}
+
+static void sfz_count(void *ctx, const char *path)
+{
+    (void)path;
+    (*(int *)ctx)++;
+}
+
+int st_sfz_samples(const char *sfz_path, StFileSource files, void *files_ctx,
+                   void (*each)(void *ctx, const char *path), void *each_ctx,
+                   char *err, size_t errlen)
+{
+    int n = 0;
+    StSampleSet *set;
+    if (!each) {
+        each = sfz_count;
+        each_ctx = &n;
+    }
+    set = sfz_run(sfz_path, files, files_ctx, each, each_ctx, err, errlen);
+    if (!set)
+        return -1;
+    st_sampleset_free(set);
+    return 0;
 }
 
 /* ================================================================== */
