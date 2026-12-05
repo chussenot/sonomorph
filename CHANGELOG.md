@@ -7,6 +7,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+### Fixed
+
+- chip8: the key of a score (`K:`) is read as ABC writes it. A flat
+  tonic counted for one fifth and a sharp one, other than F sharp, for
+  none, so that `K:Bb` gave four sharps and `K:C#` no accidental; and
+  any `m` in the field made the key minor, `K:Amix` and `K:Gmaj`
+  included. The tonic's accidental and the mode (`maj`, `min` or `m`,
+  `mix`, `dor`, `phr`, `lyd`, `loc`, `ion`, `aeo`) are now read. Scores
+  in C, G, D, A, E, B, F and F sharp major, and in the minors written
+  with a plain `m` on a natural tonic, render as before; every score in
+  this repository is in C.
+
 ## [0.4.0] - 2026-12-05
 
 A minor version, 0.4.0, not a patch: the `non_exhaustive` attributes
