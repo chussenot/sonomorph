@@ -245,7 +245,9 @@ static int validate_duty_cycle(int duty)
 
 /* Reserved for future FX bus routing feature (%%instrument bass fx=0)
  * Currently unused but defined to maintain validation pattern consistency */
+#if defined(__GNUC__) /* SONOMORPH: GCC and clang only; MSVC has no __attribute__ */
 __attribute__((unused))
+#endif
 static int validate_fx_bus(int fx_bus)
 {
     return (fx_bus >= 0 && fx_bus < 4);  /* SEQ_MAX_FX_BUSES */

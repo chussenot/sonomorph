@@ -71,6 +71,42 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  # The crate claims every platform cc and cpal build on; these two check
+  # it rather than assume it. The renders are the same bytes everywhere
+  # (the chip8 checksums are integer; the studio fingerprints have their
+  # tolerance), so the goldens run on both.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # CoreAudio needs no package; the C engines build with the runner's
+      # clang.
+      - name: cargo clippy (all features)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: consumer contracts
+        run: sh scripts/check-contracts.sh
+      - name: cargo test
+        run: cargo test --all-features
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # MSVC builds the C engines (build.rs skips the GNU flags for it);
+      # WASAPI needs no package. tests/engine.rs is unix-only: it drives
+      # the engine's own C tests through cc.
+      - name: cargo clippy (all features)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: cargo test
+        run: cargo test --all-features
+
   msrv:
     runs-on: ubuntu-latest
     steps:

@@ -29,6 +29,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- CI builds and tests the crate with every feature on macOS and Windows
+  as well as Linux, goldens included. The one GCC-only construct in the
+  C engines, an `__attribute__((unused))` in `engine/chip8/abc.c`, is
+  guarded for MSVC (marked `SONOMORPH`); no render changes.
 - A choice of output device and buffer: `output::DeviceConfig` (a part
   of the device's name as the host lists it, and the frames a buffer;
   `#[non_exhaustive]`, with `Default`), `output::device_names`,

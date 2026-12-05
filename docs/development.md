@@ -22,7 +22,11 @@ CI (`.github/workflows/ci.yml`) runs these on Linux, plus:
 - clippy with each feature on its own, because a consumer enables one half
   without the other;
 - the tests again on the minimum Rust version;
-- `cargo doc` with warnings as errors.
+- `cargo doc` with warnings as errors;
+- clippy and the tests with every feature on macOS (clang, CoreAudio) and
+  on Windows (MSVC, WASAPI), so the portability `build.rs` is written for
+  is checked rather than assumed. The goldens run there too: a render is
+  the same bytes on every platform.
 
 Two scripts check what the consumers rely on:
 
