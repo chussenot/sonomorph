@@ -282,3 +282,34 @@ fn a_bad_score_is_an_error_naming_the_line() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_trim_is_in_the_view_and_needs_its_target_declared() {
+    let score = Score::open(probe("studio_trim.score")).unwrap();
+    let inst = |name: &str| {
+        score
+            .instruments()
+            .iter()
+            .find(|i| i.name == name)
+            .unwrap_or_else(|| panic!("no instrument {name}"))
+            .gain_db
+    };
+    assert_eq!(inst("plain"), 0.0);
+    assert_eq!(inst("quiet"), -6.0);
+    assert_eq!(inst("twice"), -6.0, "two trims add up");
+    assert_eq!(score.buses()[1].gain_db, -12.0, "group, after main");
+    assert_eq!(score.master_gain_db(), 0.0, "declared -40, trimmed +40");
+
+    let dir = Scratch::new("trim");
+    let path = dir.write(
+        "early.score",
+        "score 1\nlength 1\ntrim lead gain=-3\ninst lead synth\n",
+    );
+    match Score::open(&path) {
+        Err(RenderError::Score(why)) => {
+            assert!(why.contains(":3:"), "{why}");
+            assert!(why.contains("unknown trim target"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+}

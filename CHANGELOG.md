@@ -45,6 +45,12 @@ a minor release may do.
 
 ### Added
 
+- `trim <target> gain=<dB>` in a `.score`: adds to the declared gain of
+  an instrument, a bus, an aux or `master`, so a cue sets a level that a
+  shared file declared without a held `ramp` or a second declaration
+  (Megablast's P2). Trims add up; the render reads the summed gain as
+  before, so a score without the line renders as it did. The probe is
+  `tests/studio_probes/studio_trim.score`.
 - `docs/compatibility.md`: what a program may rely on at 0.x (the
   stable, open, exhaustive and internal tiers, on the Rust and the C
   side), that a score renders the same bytes on every release, what a

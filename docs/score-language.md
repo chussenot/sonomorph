@@ -34,6 +34,7 @@ note 0 0.5 synth_bass C2 100
 note 2 0.5 synth_bass C2 90
 note 4 0.5 synth_bass G1 100
 note 6 0.5 synth_bass C2 90
+trim strings_high gain=-3
 ramp master.gain 6 8 0 -12 smooth
 ```
 
@@ -106,6 +107,7 @@ sharp: `F#3`).
 | `master [gain=<dB>] [comp=...] [limit=<ceiling dB>]` | The master: gain, compressor, limiter. |
 | `inst <name> sfz=<path> \| synth [bus=<name>] [gain=<dB>] [pan=-1..1] [send=<aux>:<dB>]... [poly=<voices>]`, then patch keys | An instrument (see below). |
 | `note <beat> <beats> <inst> <pitch> <velocity 1..127> [legato]` | A note. Pitch is a MIDI number (may be fractional) or a name (`E4`, `F#3`, `Bb2`). |
+| `trim <target> gain=<dB>` | Adds to the declared gain of an instrument, a bus, an aux or `master`: a level set where the target is used, not where it is declared. Trims add up. |
 | `ramp <target>.<param> <beat0> <beat1> <from> <to> [lin\|smooth]` | Automation. Target: an instrument, a bus, an aux or `master`. Params: `gain` (dB, all), `cutoff` (octaves, instruments), `pitch` (cents, instruments). A lane holds its last value after a ramp. |
 
 **Sampler patch keys:** `attack=`, `decay=`, `sustain=`, `release=`,

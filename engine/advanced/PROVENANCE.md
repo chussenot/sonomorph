@@ -105,6 +105,11 @@ as BRYX rendered it, within 0.1%.
   of decoding it, and `st_sampleset_bytes` counts what a set holds. The
   render goldens hold; the sampler test loads a map from memory and from
   disk and compares the sets bit for bit.
+- **A static trim.** `trim <target> gain=<dB>` adds to the declared
+  `gain_db` of an instrument, a bus, an aux or the master, at parse time;
+  the render reads the summed gain as it always has, so a score without
+  the line renders as before and the goldens hold. The probe is
+  `studio_trim.score`.
 
 ## Rules
 
