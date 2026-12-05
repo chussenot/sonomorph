@@ -23,6 +23,8 @@
 
 mod effect;
 #[cfg(feature = "render-advanced")]
+mod library;
+#[cfg(feature = "render-advanced")]
 mod live;
 #[cfg(all(feature = "render-advanced", feature = "output"))]
 mod live_output;
@@ -42,6 +44,8 @@ pub use crate::mix::{Command, MixerConfig};
 #[cfg(feature = "output")]
 pub use crate::output::OutputError;
 pub use effect::fold_effect;
+#[cfg(feature = "render-advanced")]
+pub use library::{Files, Library};
 #[cfg(feature = "render-advanced")]
 pub use live::{live, LiveControl, LiveEvent, LivePlayer, LiveTap, QueueFull};
 #[cfg(all(feature = "render-advanced", feature = "output"))]

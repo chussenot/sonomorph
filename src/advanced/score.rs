@@ -506,6 +506,31 @@ impl Score {
         &self.inputs
     }
 
+    /// The samples the score's sample maps name, resolved as a studio
+    /// reads them, each once, in the order the maps first name them:
+    /// with [`inputs`](Self::inputs), every file a studio of the score
+    /// opens. Read from the maps when called, without decoding anything.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::Score`] for a map that cannot be read or parsed;
+    /// [`RenderError::Path`] for a path that cannot reach C.
+    pub fn samples(&self) -> Result<Vec<PathBuf>, RenderError> {
+        let mut out = Vec::new();
+        for map in self
+            .inputs
+            .iter()
+            .filter(|i| i.kind == InputKind::SampleMap)
+        {
+            for sample in super::library::samples_of(&map.path)? {
+                if !out.contains(&sample) {
+                    out.push(sample);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// How many notes the score and its includes hold.
     pub fn note_count(&self) -> usize {
         self.notes

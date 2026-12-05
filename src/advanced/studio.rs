@@ -4,7 +4,9 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_long};
 use std::path::Path;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
+use super::library::{Library, Sources};
 use super::render::{RenderError, LIBRARY};
 
 /// The most frames one block holds (`engine/advanced/studio.h`'s
@@ -18,28 +20,16 @@ pub(crate) struct StStudio {
 }
 
 mod ffi {
-    use super::StStudio;
+    use super::{Sources, StStudio};
     use std::os::raw::{c_char, c_int, c_long};
 
     extern "C" {
-        pub fn st_studio_open(
+        pub fn sono_studio_open_ex(
             path: *const c_char,
             rate: c_int,
             library: *const c_char,
-            err: *mut c_char,
-            errlen: usize,
-        ) -> *mut StStudio;
-        pub fn st_studio_open_live(
-            path: *const c_char,
-            rate: c_int,
-            library: *const c_char,
-            err: *mut c_char,
-            errlen: usize,
-        ) -> *mut StStudio;
-        pub fn st_studio_open_live_loop(
-            path: *const c_char,
-            rate: c_int,
-            library: *const c_char,
+            how: c_int,
+            sources: *const Sources,
             err: *mut c_char,
             errlen: usize,
         ) -> *mut StStudio;
@@ -277,18 +267,21 @@ impl std::error::Error for Refused {}
 pub struct Studio {
     raw: NonNull<StStudio>,
     live: bool,
+    /// The library whose sets the studio reads, if it was opened in one:
+    /// held so that they outlive it.
+    library: Option<Arc<Library>>,
 }
 
-/// How a studio is opened.
+/// How a studio is opened (`sonomorph_studio.h`'s `SONO_OPEN_*`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Open {
     /// To render: `st_studio_open`.
-    Render,
+    Render = 0,
     /// To be played, its notes once: `st_studio_open_live`.
-    Live,
+    Live = 1,
     /// To be played, a `loop on` score's notes every pass:
     /// `st_studio_open_live_loop`.
-    LiveLooping,
+    LiveLooping = 2,
 }
 
 // SAFETY: the studio's state is one heap block with no thread affinity and
@@ -320,6 +313,24 @@ impl Studio {
         library: Option<&Path>,
     ) -> Result<Self, RenderError> {
         Self::open_as(path, rate, library, Open::Render)
+    }
+
+    /// As [`open`](Self::open), in a [`Library`]: the sample maps the
+    /// score names are the library's, decoded once for every studio
+    /// opened in it, and the files are read as the library reads them
+    /// (from the program's bytes, for a library opened
+    /// [from files](Library::open_from)). The blocks are the same.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open), and a file the library's source does not
+    /// have is an error naming it.
+    pub fn open_in(
+        path: impl AsRef<Path>,
+        rate: Option<u32>,
+        library: &Arc<Library>,
+    ) -> Result<Self, RenderError> {
+        Self::open_in_as(path, rate, library, Open::Render)
     }
 
     /// Opens the score at `path` to be played: its instruments, buses and
@@ -368,6 +379,20 @@ impl Studio {
         Self::open_as(path, rate, library, Open::Live)
     }
 
+    /// As [`open_live`](Self::open_live), in a [`Library`]
+    /// ([`open_in`](Self::open_in) says what that changes).
+    ///
+    /// # Errors
+    ///
+    /// As [`open_live`](Self::open_live) and [`open_in`](Self::open_in).
+    pub fn open_live_in(
+        path: impl AsRef<Path>,
+        rate: Option<u32>,
+        library: &Arc<Library>,
+    ) -> Result<Self, RenderError> {
+        Self::open_in_as(path, rate, library, Open::Live)
+    }
+
     /// As [`open_live`](Self::open_live), but a `loop on` score repeats
     /// without end: every pass plays its notes again, with the same seeds
     /// and round robins as the passes of
@@ -409,13 +434,59 @@ impl Studio {
         Self::open_as(path, rate, library, Open::LiveLooping)
     }
 
+    /// As [`open_live_looping`](Self::open_live_looping), in a
+    /// [`Library`] ([`open_in`](Self::open_in) says what that changes):
+    /// a theme that loops for as long as it plays, sharing its orchestra
+    /// with the next.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_live_looping`](Self::open_live_looping) and
+    /// [`open_in`](Self::open_in).
+    pub fn open_live_looping_in(
+        path: impl AsRef<Path>,
+        rate: Option<u32>,
+        library: &Arc<Library>,
+    ) -> Result<Self, RenderError> {
+        Self::open_in_as(path, rate, library, Open::LiveLooping)
+    }
+
     fn open_as(
         path: impl AsRef<Path>,
         rate: Option<u32>,
         library: Option<&Path>,
         how: Open,
     ) -> Result<Self, RenderError> {
-        let path = path.as_ref();
+        Self::open_raw(path.as_ref(), rate, library, how, None)
+    }
+
+    fn open_in_as(
+        path: impl AsRef<Path>,
+        rate: Option<u32>,
+        library: &Arc<Library>,
+        how: Open,
+    ) -> Result<Self, RenderError> {
+        let sources = library.sources();
+        let mut studio = Self::open_raw(
+            path.as_ref(),
+            rate,
+            Some(library.dir()),
+            how,
+            Some(&sources),
+        )?;
+        studio.library = Some(Arc::clone(library));
+        Ok(studio)
+    }
+
+    /// The one open: `sources`, if any, outlive the call, and their
+    /// contexts outlive the studio (the caller keeps the `Arc`).
+    fn open_raw(
+        path: &Path,
+        rate: Option<u32>,
+        library: Option<&Path>,
+        how: Open,
+        sources: Option<&Sources>,
+    ) -> Result<Self, RenderError> {
         let rate = match rate {
             None => 0,
             Some(rate) => c_int::try_from(rate)
@@ -431,25 +502,26 @@ impl Studio {
         let c_path = c_text(path)?;
         let c_library = library.map(c_text).transpose()?;
         let mut err = [0 as c_char; 512];
-        // SAFETY: every pointer is valid for the call; `err` is a buffer of
-        // the length given.
-        let open = match how {
-            Open::Render => ffi::st_studio_open,
-            Open::Live => ffi::st_studio_open_live,
-            Open::LiveLooping => ffi::st_studio_open_live_loop,
-        };
         let live = how != Open::Render;
+        // SAFETY: every pointer is valid for the call; `err` is a buffer of
+        // the length given; the sources' contexts outlive the studio.
         let raw = unsafe {
-            open(
+            ffi::sono_studio_open_ex(
                 c_path.as_ptr(),
                 rate,
                 c_library.as_ref().map_or(std::ptr::null(), |l| l.as_ptr()),
+                how as c_int,
+                sources.map_or(std::ptr::null(), |s| s as *const Sources),
                 err.as_mut_ptr(),
                 err.len(),
             )
         };
         NonNull::new(raw)
-            .map(|raw| Studio { raw, live })
+            .map(|raw| Studio {
+                raw,
+                live,
+                library: None,
+            })
             .ok_or_else(|| {
                 // SAFETY: the studio writes a NUL-terminated message on failure,
                 // and the buffer started zeroed.
@@ -648,7 +720,8 @@ fn frames(count: c_long) -> usize {
 
 impl Drop for Studio {
     fn drop(&mut self) {
-        // SAFETY: frees what `st_studio_open` allocated, once.
+        // SAFETY: frees what the open allocated, once. A set lent by a
+        // library is left to it, and `library` is released after this.
         unsafe { ffi::st_studio_close(self.raw.as_ptr()) };
     }
 }

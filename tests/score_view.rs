@@ -154,6 +154,27 @@ fn a_rig_score_names_the_sample_maps_its_instruments_read() {
 }
 
 #[test]
+fn a_scores_samples_are_the_maps_flac_files_each_once() {
+    let score = Score::open(probe("studio_rig.score")).unwrap();
+    let samples = score.samples().unwrap();
+    assert!(!samples.is_empty());
+    for sample in &samples {
+        assert!(sample.is_absolute(), "{}", sample.display());
+        assert!(sample.starts_with(LIBRARY), "{}", sample.display());
+        assert_eq!(sample.extension().and_then(|e| e.to_str()), Some("flac"));
+        assert!(sample.is_file(), "{}", sample.display());
+    }
+    let mut unique = samples.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), samples.len(), "each once");
+
+    // A synthesized score names no sample.
+    let kit = Score::open(probe("studio_kit.score")).unwrap();
+    assert_eq!(kit.samples().unwrap(), Vec::<PathBuf>::new());
+}
+
+#[test]
 fn the_view_names_what_the_studio_names_in_the_same_order() {
     for name in [
         "studio_kit.score",
