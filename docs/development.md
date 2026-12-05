@@ -37,10 +37,13 @@ sh scripts/check-consumers.sh    # builds and tests each consumer against this c
 
 The first runs in CI. The second needs the consumers' checkouts (next to
 this one, under `$SONOMORPH_CONSUMERS`, or named with `--electric-pulse`,
-`--megablast`, `--mstudio` and `--polyfall`), a C compiler and the ALSA
-headers, and some minutes: Megablast's build script renders its
-soundtrack with the studio. It is the check to run before a release, and
-its report is what the [roadmap](roadmap.md#consumer-migration) records.
+`--megablast`, `--mstudio`, `--polyfall` and `--bryx`), a C compiler and
+the ALSA headers, and some minutes: Megablast's and BRYX's build scripts
+render their soundtracks with the studio. BRYX's dependencies need a
+newer rustc than this crate's 1.97; when the default toolchain is older,
+run the script with `RUSTUP_TOOLCHAIN=stable`. It is the check to run
+before a release, and its report is what the
+[roadmap](roadmap.md#phase-6-what-is-run-and-how) records.
 
 ## Which test checks what
 
