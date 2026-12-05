@@ -341,3 +341,25 @@ fn a_repeated_include_counts_its_notes_per_repeat_and_lists_the_file_once() {
         }
     }
 }
+
+#[test]
+fn an_include_substitution_needs_its_instrument_and_a_whole_velocity() {
+    let score = Score::open(probe("studio_subst.score")).unwrap();
+    assert_eq!(score.note_count(), 6, "two notes, three times");
+
+    let dir = Scratch::new("subst");
+    let pattern = probe("patterns/two_notes.inc");
+    let pattern = pattern.display();
+    for (keys, expect) in [
+        ("inst=sine:organ", "unknown instrument"),
+        ("inst=sine", "inst needs <from>:<to>"),
+        ("vel=1.5", "vel needs a whole number"),
+    ] {
+        let text = format!("score 1\nlength 8\ninst sine synth\ninclude {pattern} {keys}\n");
+        let path = dir.write("bad.score", &text);
+        match Score::open(&path) {
+            Err(RenderError::Score(why)) => assert!(why.contains(expect), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}

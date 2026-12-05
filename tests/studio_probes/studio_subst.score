@@ -1,0 +1,14 @@
+# Studio probe: `include ... inst=<from>:<to> vel=<n>` plays a pattern on
+# another instrument, louder or softer. The two notes of two_notes.inc
+# (written for `sine`) three times: as written; at beat 4 on `square`, 40
+# softer; at beat 8 on `square`, 60 louder (so 127, the ceiling). 120 BPM:
+# a beat is 0.5 s.
+score 1
+tempo 0 120
+length 12
+tail 0.5
+inst sine synth wave=sine attack=0.01 decay=0 sustain=1 release=0.03
+inst square synth wave=square attack=0.01 decay=0 sustain=1 release=0.03
+include patterns/two_notes.inc
+include patterns/two_notes.inc at=4 inst=sine:square vel=-40
+include patterns/two_notes.inc at=8 inst=sine:square vel=+60

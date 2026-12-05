@@ -328,3 +328,31 @@ fn a_repeated_include_places_its_pattern_every_so_many_beats() {
     let after = db(rms(&span(&x, 6.6, 6.95, None)));
     assert!(after < -80.0, "{after:.1} dB after the last");
 }
+
+#[test]
+fn an_include_plays_its_pattern_on_another_instrument_at_another_velocity() {
+    let x = probe("studio_subst");
+    // The pattern's first note, over its steady middle, at each placement.
+    let first = |beat: f64| span(&x, beat + 0.1, beat + 0.4, None);
+    let sine = first(0.0);
+    let softer = first(2.0);
+    let louder = first(4.0);
+    for (name, s) in [
+        ("as written", &sine),
+        ("vel=-40", &softer),
+        ("vel=+60", &louder),
+    ] {
+        let off = cents(pitch(s), 440.0);
+        assert!(off.abs() < 1.0, "{name}: {off:+.2} cents off A4");
+    }
+    assert!(
+        brightness(&softer) > 2.0 * brightness(&sine),
+        "inst=sine:square: {:.3} against the sine's {:.3}",
+        brightness(&softer),
+        brightness(&sine)
+    );
+    let drop = db(rms(&softer)) - db(rms(&louder));
+    assert!(drop < -6.0, "velocity 60 against 127: {drop:+.1} dB");
+    let silence = db(rms(&span(&x, 2.6, 2.95, None)));
+    assert!(silence < -80.0, "{silence:.1} dB between the notes");
+}
