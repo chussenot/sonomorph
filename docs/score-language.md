@@ -185,10 +185,10 @@ prints it: the format is plain enough that this takes no library.
 
 ### Limits
 
-48 instruments, 8 buses, 6 aux returns, 64 tempo changes, 256 voices at
+64 instruments, 12 buses, 6 aux returns, 64 tempo changes, 256 voices at
 once (24 for one instrument unless its `poly=` says otherwise). The whole
-library included at once is 55 instruments: include the palettes a score
-plays. The desk uses 3 buses and 5 aux returns; `drumkit.inc` adds one
+library included at once is 47 instruments, so it fits with room for a
+score's own palette; still, include the palettes a score plays. The desk uses 3 buses and 5 aux returns; `drumkit.inc` adds one
 bus and `band.inc` two.
 
 The signal path: voices, then the instrument (gain, pan, sends), then its
