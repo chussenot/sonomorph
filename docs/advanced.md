@@ -182,7 +182,8 @@ events into a file with no device and no clock: the same music with
 every note on the grid, and the same file every time.
 
 Latency is the device's buffer plus, where the rig has a master limiter
-(the desk does), its 5 ms lookahead (`LiveOutput::latency_frames`).
+(the desk does), its 5 ms lookahead (`LiveOutput::latency_frames`; 5.5 ms
+for a `limit_tp=` master).
 
 What a block costs. `Studio::active_voices` is the voices sounding now,
 releases included, out of the studio's 256; a block's cost is close to

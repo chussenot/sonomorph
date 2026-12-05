@@ -29,7 +29,7 @@
  *       [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>]
  *       [comp=<threshold dB>:<ratio>:<attack s>:<release s>[:<makeup dB>]]
  *       [key=<instrument>] [send=<aux>:<dB>]...
- *   master [gain=<dB>] [comp=...] [limit=<ceiling dB>]
+ *   master [gain=<dB>] [comp=...] [limit=<ceiling dB> | limit_tp=<ceiling dBTP>]
  *
  *   inst <name> sfz=<path> | synth   [bus=<name>] [gain=<dB>] [pan=-1..1]
  *       [send=<aux>:<dB>]... [poly=<voices>] then patch keys:
@@ -199,6 +199,7 @@ typedef struct {
     StComp master_comp;
     float limit_db;
     int has_limit;
+    int limit_tp;           /* SONOMORPH: 1 = limit_tp, a true-peak ceiling */
     Note *notes; int nnotes, capnotes;
     /* SONOMORPH: `swing <beat> <ratio> [<grid>]`, in force from its beat
      * to the next; applied to the notes once the whole score is read. */
@@ -695,8 +696,15 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
                 else if (!strcmp(k, "comp")) {
                     if (parse_comp(v, &s->master_compp)) return fail(s, file, ln, "bad comp", v);
                     s->master_has_comp = 1;
-                } else if (!strcmp(k, "limit")) { s->limit_db = (float)atof(v); s->has_limit = 1; }
-                else return fail(s, file, ln, "unknown master key", k);
+                } else if (!strcmp(k, "limit") || !strcmp(k, "limit_tp")) {
+                    /* SONOMORPH: limit_tp= is the same limiter with a
+                     * true-peak detector. A master has one or the other:
+                     * the last written wins, as a score's own master line
+                     * overrides the desk's. */
+                    s->limit_db = (float)atof(v);
+                    s->has_limit = 1;
+                    s->limit_tp = k[5] != 0;
+                } else return fail(s, file, ln, "unknown master key", k);
                 continue;
             }
             float a1 = 0, a2 = 0, a3 = 0;
@@ -1327,7 +1335,7 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
         x->ready = 1;
     }
     if (sp->has_limit) {
-        if (st_limiter_init(&st->lim, R, sp->limit_db, 0.005f, 0.08f)) { fail(sp, path, 0, "limiter init failed", NULL); goto fail; }
+        if (st_limiter_init_tp(&st->lim, R, sp->limit_db, 0.005f, 0.08f, sp->limit_tp)) { fail(sp, path, 0, "limiter init failed", NULL); goto fail; }
         st->have_lim = 1;
     }
     int latency = st->have_lim ? st_limiter_latency(&st->lim) : 0;
@@ -1976,6 +1984,7 @@ void sono_score_info(const StStudio *st, SonoScoreInfo *out)
     out->input_count = s->ninputs;
     out->has_limit = s->has_limit;
     out->limit_db = s->limit_db;
+    out->limit_true_peak = s->limit_tp;
     out->master_gain_db = s->master_gain_db;
 }
 

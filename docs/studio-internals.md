@@ -16,7 +16,7 @@ use them, read [The advanced engine](advanced.md).
 | `studio.c` | The `.score` parser, the scheduler, the mix, the loop seam, the block API (`st_studio_*`) |
 | `studio_synth.[ch]` | The analog-style voice: band-limited oscillators, filters, envelopes, LFOs, glide |
 | `studio_sampler.[ch]` | The SFZ-subset loader and the sampler voice |
-| `studio_fx.[ch]` | Reverb (8-line feedback delay network), delay, biquads, compressor, lookahead limiter |
+| `studio_fx.[ch]` | Reverb (8-line feedback delay network), delay, biquads, compressor, lookahead limiter (sample-peak or true-peak detector) |
 | `studio_common.c` | Seeded RNG, dB and MIDI helpers, the ADSR, patch defaults |
 | `sonomorph_studio.c` | 16-bit dither and the seamless QOA encode |
 | `sonomorph_score.h` | The views over a parsed score (`advanced::score`); their bodies end `studio.c` |
@@ -55,7 +55,7 @@ render needs:
 
 | Frames | A `Studio` caller gets | `render_score` |
 |---|---|---|
-| `lead_in()` | The limiter's 5 ms of latency; for a loop, warm-up passes (at least 10 s) | drops them |
+| `lead_in()` | The limiter's 5 ms of latency (5.5 ms for `limit_tp=`); for a loop, warm-up passes (at least 10 s) | drops them |
 | `length()` | The piece and its tail, or one pass of a loop | keeps them |
 | After that | A loop's seam: 0.1 s | crossfades it into the start |
 

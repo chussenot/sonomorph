@@ -126,6 +126,18 @@ as BRYX rendered it, within 0.1%.
   rest. Ramps and tempo changes stay. A score without the line is not
   touched. The probe is `studio_swing.score`, rendered against
   `studio_swing_hand.score`, the same written by hand.
+- **True-peak limiter.** `master limit_tp=<dBTP>` is the lookahead limiter
+  with a true-peak detector (`st_limiter_init_tp`, `tp_design`, `tp_peak`
+  in `studio_fx.c`): each frame's required gain is read off the frame
+  and the three points a 4x windowed-sinc interpolator (49 taps a phase)
+  draws after it, as ITU-R BS.1770-4 measures true peak, and the audio
+  is delayed the interpolator's 24 frames more so the proof in the
+  limiter's comment holds unchanged. The detector aims 0.1 dB under the
+  ceiling: the gain moves within the lookahead and the points between
+  frames ride a hair over. `limit=` is untouched: the same code with the
+  detector off, the same bytes. `tests/test_fx.c` has the cases; the
+  probes are `studio_limiter_tp.score` and, the same material through
+  `limit=`, `studio_limiter_tp_sample.score`.
 - **Limits.** `MAX_INST` is 64 (was 48) and `MAX_BUS` 12 (was 8): the
   tables they size are fields of the one `StStudio` heap block and the
   per-block work buffers, so a score within the old limits renders

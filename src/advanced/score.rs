@@ -42,6 +42,7 @@ mod ffi {
         pub input_count: c_int,
         pub has_limit: c_int,
         pub limit_db: f32,
+        pub limit_true_peak: c_int,
         pub master_gain_db: f32,
     }
 
@@ -241,6 +242,7 @@ pub struct Score {
     notes: usize,
     ramps: usize,
     limit_db: Option<f32>,
+    limit_true_peak: bool,
     master_gain_db: f32,
 }
 
@@ -411,6 +413,7 @@ impl Score {
             notes: count(info.note_count),
             ramps: count(info.ramp_count),
             limit_db: (info.has_limit != 0).then_some(info.limit_db),
+            limit_true_peak: info.limit_true_peak != 0,
             master_gain_db: info.master_gain_db,
         }
     }
@@ -541,9 +544,17 @@ impl Score {
         self.ramps
     }
 
-    /// The master limiter's ceiling, in dBFS, if the score has one.
+    /// The master limiter's ceiling, if the score has one: in dBFS for
+    /// `limit=`, in dBTP for `limit_tp=` (see [`Self::limit_true_peak`]).
     pub fn limit_db(&self) -> Option<f32> {
         self.limit_db
+    }
+
+    /// Whether the master limiter holds the true peak (`limit_tp=`, the
+    /// peak between samples too) rather than the sample peak (`limit=`).
+    /// `false` where the score has no limiter.
+    pub fn limit_true_peak(&self) -> bool {
+        self.limit_true_peak
     }
 
     /// The master's gain, in dB.

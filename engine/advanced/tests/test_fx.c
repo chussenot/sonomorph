@@ -643,6 +643,59 @@ static void test_limiter(void)
               db(out_peak), lm.clamps);
         st_limiter_free(&lm);
     }
+
+    /* SONOMORPH: true peak. A full-scale sine at a quarter of the rate,
+     * 45 degrees off the sample grid, has every sample at 0.707 (-3 dBFS)
+     * and a true peak of 1.0 (0 dBTP). The sample-peak limiter at -1 dB
+     * passes it; the true-peak one takes it down by 1 dB and the tenth it
+     * aims under its ceiling. */
+    {
+        double tp_peak, sp_peak;
+        for (int i = 0; i < n; i++) {
+            l[i] = r[i] = (float)sin(3.14159265358979323846 * (0.5 * i + 0.25));
+            xl[i] = l[i];
+        }
+        st_limiter_init_tp(&lm, rate, ceiling_db, 0.005f, 0.080f, 0);
+        st_limiter_process(&lm, l, r, n);
+        sp_peak = peak_abs(l, lat, n);
+        st_limiter_free(&lm);
+        for (int i = 0; i < n; i++) l[i] = r[i] = xl[i];
+        st_limiter_init_tp(&lm, rate, ceiling_db, 0.005f, 0.080f, 1);
+        check(st_limiter_latency(&lm) == lat + ST_TP_DELAY,
+              "true peak: latency %d frames (%d + %d)", st_limiter_latency(&lm), lat,
+              ST_TP_DELAY);
+        st_limiter_process(&lm, l, r, n);
+        tp_peak = peak_abs(l, lat + ST_TP_DELAY + 4800, n);
+        check(fabs(db(sp_peak) + 3.0) < 0.05 && fabs(db(tp_peak) + 4.1) < 0.1 &&
+                  lm.clamps == 0,
+              "a -3 dBFS / 0 dBTP sine: sample-peak limiter leaves %.2f dBFS, true-peak "
+              "limiter %.2f dBFS (-4.1 expected), %lld clamps",
+              db(sp_peak), db(tp_peak), lm.clamps);
+        st_limiter_free(&lm);
+    }
+
+    /* SONOMORPH: below the ceiling the true-peak limiter is a delay too */
+    {
+        double worst = 0.0;
+        int d = lat + ST_TP_DELAY;
+        for (int i = 0; i < n; i++) {
+            double t = (double)i / rate;
+            xl[i] = l[i] = (float)(0.85 * sin(2.0 * 3.14159265358979323846 * 440.0 * t));
+            /* not noise: white noise at 0.6 has true peaks over -1 dBTP */
+            xr[i] = r[i] = (float)(0.6 * sin(2.0 * 3.14159265358979323846 * 1000.0 * t));
+        }
+        st_limiter_init_tp(&lm, rate, ceiling_db, 0.005f, 0.080f, 1);
+        st_limiter_process(&lm, l, r, n);
+        for (int i = d; i < n; i++) {
+            double el = fabs((double)l[i] - xl[i - d]), er = fabs((double)r[i] - xr[i - d]);
+            if (el > worst) worst = el;
+            if (er > worst) worst = er;
+        }
+        check(worst <= 0.0012 * 0.85 && peak_abs(l, 0, d) == 0.0,
+              "true peak, below the ceiling: output = input delayed %d frames, worst "
+              "error %.3g", d, worst);
+        st_limiter_free(&lm);
+    }
     free(l);
     free(r);
     free(xl);

@@ -6,6 +6,7 @@
 //! from BRYX (`src/audio/studio_probes.rs`).
 
 use sonomorph::advanced::render_score;
+use std::f64::consts::PI;
 
 const RATE: f64 = 48_000.0;
 
@@ -175,6 +176,73 @@ fn the_limiter_holds_its_ceiling() {
     assert!(
         level > -16.0,
         "and the tutti is loud, not squashed away: {level:.1} dB"
+    );
+}
+
+/// The true peak of a probe, in dBTP: the largest |value| on an 8x
+/// oversampled copy (a 257-tap windowed sinc, independent of the
+/// engine's own 4x interpolator) over both channels.
+fn true_peak_db(x: &[[f64; 2]]) -> f64 {
+    const OVER: usize = 8;
+    const HALF: isize = 16; // frames each side
+    let taps: Vec<f64> = (-HALF * OVER as isize..=HALF * OVER as isize)
+        .map(|i| {
+            let t = i as f64 / OVER as f64;
+            let sinc = if i == 0 {
+                1.0
+            } else {
+                (PI * t).sin() / (PI * t)
+            };
+            let w = 0.5 + 0.5 * (PI * i as f64 / (HALF * OVER as isize) as f64).cos();
+            sinc * w
+        })
+        .collect();
+    let mut peak = 0.0f64;
+    for ch in 0..2 {
+        for n in 0..x.len() {
+            for p in 0..OVER {
+                // the point n + p / OVER
+                let mut y = 0.0;
+                for k in -HALF..=HALF {
+                    let i = n as isize + k;
+                    if i < 0 || i >= x.len() as isize {
+                        continue;
+                    }
+                    // tap at distance (k - p / OVER) frames
+                    let ti = k * OVER as isize - p as isize + HALF * OVER as isize;
+                    if ti < 0 || ti >= taps.len() as isize {
+                        continue;
+                    }
+                    y += x[i as usize][ch] * taps[ti as usize];
+                }
+                peak = peak.max(y.abs());
+            }
+        }
+    }
+    db(peak)
+}
+
+#[test]
+fn a_true_peak_limiter_holds_its_ceiling_between_samples_too() {
+    // The same hats, claps and high lead pushed 24 dB too hot, through
+    // `limit=-1` and through `limit_tp=-1`.
+    let sample = probe("studio_limiter_tp_sample");
+    let x = probe("studio_limiter_tp");
+    let sample_tp = true_peak_db(&sample);
+    assert!(
+        sample_tp > -0.5,
+        "the sample-peak limiter lets the peaks between samples through: {sample_tp:.3} dBTP"
+    );
+    let tp = true_peak_db(&x);
+    assert!(
+        tp <= -0.99,
+        "the true-peak limiter holds them under -1 dBTP: {tp:.3} dBTP (sample-peak limiter: \
+         {sample_tp:.3})"
+    );
+    let level = db(rms(&span(&x, 0.5, 3.5, None)));
+    assert!(
+        level > -20.0,
+        "and the pattern is loud, not squashed away: {level:.1} dB"
     );
 }
 
