@@ -48,6 +48,15 @@ jobs:
         env:
           # The engine's C tests (tests/engine.rs) under ASan and UBSan.
           SONOMORPH_C_SANITIZE: "1"
+      # A measurement, not a check: how long a block takes in release
+      # under a heavy chord (docs/advanced.md quotes it). It prints and
+      # never fails the build; read it in the log when a change touches
+      # the studio's block path.
+      - name: block cost (release, not gating)
+        continue-on-error: true
+        run: >-
+          cargo test --release --features render-advanced --test studio_live
+          -- --ignored --nocapture how_long_a_block_takes
       # The studio's C modules have their own checks (PROVENANCE.md).
       - name: studio C tests
         working-directory: engine/advanced

@@ -29,6 +29,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- `advanced::Studio::active_voices`: the voices sounding now, releases
+  included, out of the studio's 256, counted over a fixed array with no
+  allocation, so a program sees the load of the next block coming
+  (Megablast P15). `st_studio_active_voices` in `studio.h` beside it.
+  The block-cost measurement `how_long_a_block_takes` now runs in CI in
+  release as a step that prints and never gates, and `docs/advanced.md`
+  quotes what it measured.
 - `output::Device::try_send`, which hands a refused command back to the
   caller, `output::Device::dropped`, the count of commands a full queue
   refused, and `output::COMMAND_QUEUE`.

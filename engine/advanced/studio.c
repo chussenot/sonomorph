@@ -1295,6 +1295,14 @@ int st_studio_count(const StStudio *st, int target)
     }
 }
 
+/* SONOMORPH */
+int st_studio_active_voices(const StStudio *st)
+{
+    int n = 0;
+    for (int v = 0; v < MAX_VOICES; v++) n += st->voices[v].active != 0;
+    return n;
+}
+
 const char *st_studio_name(const StStudio *st, int target, int index)
 {
     if (index < 0 || index >= st_studio_count(st, target)) return NULL;
