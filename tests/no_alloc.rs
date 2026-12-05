@@ -205,6 +205,33 @@ fn a_looping_live_studio_crosses_its_seam_without_touching_the_heap() {
     assert_eq!(calls, 0, "allocator calls across two seams");
 }
 
+/// A studio opened in a library reads the library's sets through the same
+/// pointers: nothing on its block path touches the heap or the library's
+/// lock.
+#[cfg(feature = "render-advanced")]
+#[test]
+fn a_studio_in_a_library_crosses_its_seam_without_touching_the_heap() {
+    let path = format!(
+        "{}/tests/studio_probes/studio_seam.score",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let library = advanced::Library::open();
+    let mut studio = advanced::Studio::open_live_looping_in(path, Some(48_000), &library).unwrap();
+    let pass = studio.length();
+    while studio.position() + 1_024 < studio.lead_in() + pass {
+        studio.next_block().unwrap();
+    }
+    let studio = std::cell::RefCell::new(&mut studio);
+    let calls = calls_in(|| {
+        let mut studio = studio.borrow_mut();
+        let until = studio.position() + 2 * pass;
+        while studio.position() < until {
+            std::hint::black_box(studio.next_block().unwrap());
+        }
+    });
+    assert_eq!(calls, 0, "allocator calls across two seams");
+}
+
 #[test]
 fn the_counter_counts() {
     let calls = calls_in(|| drop(std::hint::black_box(vec![1u8; 64])));

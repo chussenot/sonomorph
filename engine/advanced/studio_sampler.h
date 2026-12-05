@@ -61,6 +61,29 @@ StSampleSet *st_sfz_load(const char *sfz_path, char *err, size_t errlen);
 void st_sampleset_free(StSampleSet *s);
 int st_sampleset_region_count(const StSampleSet *s);
 const StRegion *st_sampleset_region(const StSampleSet *s, int i);
+/* SONOMORPH: the audio the set holds, in bytes (every buffer as float). */
+size_t st_sampleset_bytes(const StSampleSet *s);
+
+/* SONOMORPH: a source of file bytes in place of the file system. Asked
+ * for a path (the map's, or a sample's as the map resolves it), it
+ * answers with the bytes and their length, valid at least until the call
+ * that asked returns, or NULL for a file it does not have. With a source
+ * nothing is read from disk: a file the source lacks is an error naming
+ * it. A program that embeds its maps and samples hands them over here. */
+typedef const unsigned char *(*StFileSource)(void *ctx, const char *path, size_t *len);
+
+/* SONOMORPH: as st_sfz_load, reading the map and its samples through
+ * `files` (NULL: the file system, exactly st_sfz_load). */
+StSampleSet *st_sfz_load_from(const char *sfz_path, StFileSource files, void *files_ctx,
+                              char *err, size_t errlen);
+/* SONOMORPH: the samples a map names, resolved as st_sfz_load would read
+ * them, without decoding any: `each` is called once per <region>, so a
+ * file several regions share is named several times. The map itself is
+ * read through `files` (NULL: the file system). Returns 0, or -1 with err
+ * filled when the map cannot be read or parsed. */
+int st_sfz_samples(const char *sfz_path, StFileSource files, void *files_ctx,
+                   void (*each)(void *ctx, const char *path), void *each_ctx,
+                   char *err, size_t errlen);
 
 #define ST_SAMPLER_MAX_STACK 4
 

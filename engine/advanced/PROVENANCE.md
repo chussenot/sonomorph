@@ -92,6 +92,20 @@ as BRYX rendered it, within 0.1%.
   `sfz=` names, once each (`Score.inputs`). The render reads neither;
   every probe's fingerprint is unchanged.
 
+- **Opened with what the program supplies.** `sono_studio_open_ex`
+  (`sonomorph_studio.h`) is `studio_open` with two optional sources: a
+  set source answers a resolved `.sfz` path with a sample set the caller
+  owns (the instrument keeps the pointer with `set_borrowed`, and
+  `free_score` leaves it alone), and a file source answers a path with
+  bytes, which `parse_file` reads through a small `Reader` in place of
+  `fgets` and the SFZ loader (`st_sfz_load_from`) reads in place of
+  `fopen` and `drflac_open_file`. With neither, `st_studio_open` and its
+  live variants are exactly what they were. `st_sfz_samples` runs the
+  SFZ parser in a listing mode that names each region's sample instead
+  of decoding it, and `st_sampleset_bytes` counts what a set holds. The
+  render goldens hold; the sampler test loads a map from memory and from
+  disk and compares the sets bit for bit.
+
 ## Rules
 
 - Deterministic: the same input renders the same bytes on a machine.

@@ -1,15 +1,23 @@
 ---
 title: Design: a shared library and a packed rig
-description: How studios could share decoded samples and open without files (Megablast P13 and P14). A design for review; nothing here is implemented.
+description: How studios share decoded samples and open without files (Megablast P13 and P14), and why it is built the way it is.
 ---
 
 # Design: a shared library and a packed rig
 
-**Status: proposed, not implemented.** This page is the deliverable of
-`sono-0ia.4`: the memory model, the ownership rules across threads and
-the C API change that a shared sample library and a file-free rig would
-need, with the trade-offs, so the work can be reviewed before a line of
-it is written. Nothing on this page changes a public type today.
+**Status: implemented** (`sono-jle`, December 2026), as decided below,
+with the names the implementation settled on: `advanced::Library`
+(`open`, `open_at`, `open_from`, `open_from_at`, `warm`, `bytes`,
+`maps`), `advanced::Files`, `Studio::open_in`, `open_live_in` and
+`open_live_looping_in`, `Score::samples`; in C, `sonomorph_studio.h`
+(`sono_studio_open_ex`, `SonoSetSource`, `SonoSources`) and
+`studio_sampler.h` (`StFileSource`, `st_sfz_load_from`,
+`st_sfz_samples`, `st_sampleset_bytes`). The byte source (R1) covers the
+score and its includes as well as the maps and samples, through one
+`Files`, and nothing falls back to the file system. `docs/advanced.md`
+("Sharing the orchestra, and playing without files") is the user's
+page; this one keeps the reasoning. It was written as the deliverable of
+`sono-0ia.4`, before a line of it existed.
 
 ## The two needs
 

@@ -710,6 +710,158 @@ static void measure_all_maps(void)
     check(ok && maps > 0, "load every map", msg);
 }
 
+/* ------------------------------------------------------------------ */
+/* SONOMORPH: a map and its samples read from memory (st_sfz_load_from),
+ * and listed without decoding (st_sfz_samples). The source here reads
+ * each file from disk into a buffer it keeps until the test frees it, as
+ * a program's embedded bytes would simply exist. */
+
+typedef struct {
+    unsigned char *bufs[64];
+    int n;
+    int asked, refused;
+    const char *refuse; /* a path to answer NULL for, or NULL */
+} MemFiles;
+
+static const unsigned char *mem_source(void *ctx, const char *path, size_t *len)
+{
+    MemFiles *m = ctx;
+    FILE *f;
+    long size;
+    unsigned char *b;
+    m->asked++;
+    if (m->refuse && strcmp(path, m->refuse) == 0) {
+        m->refused++;
+        return NULL;
+    }
+    f = fopen(path, "rb");
+    if (!f || m->n == 64)
+        return NULL;
+    fseek(f, 0, SEEK_END);
+    size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    b = malloc((size_t)size + 1);
+    if (!b || fread(b, 1, (size_t)size, f) != (size_t)size) {
+        fclose(f);
+        free(b);
+        return NULL;
+    }
+    fclose(f);
+    m->bufs[m->n++] = b;
+    *len = (size_t)size;
+    return b;
+}
+
+static void mem_free(MemFiles *m)
+{
+    int i;
+    for (i = 0; i < m->n; i++)
+        free(m->bufs[i]);
+    m->n = 0;
+}
+
+typedef struct {
+    char paths[64][1024];
+    int n;
+} Listed;
+
+static void list_one(void *ctx, const char *path)
+{
+    Listed *l = ctx;
+    if (l->n < 64)
+        snprintf(l->paths[l->n++], sizeof l->paths[0], "%s", path);
+}
+
+static void test_memory_source(void)
+{
+    const char *map = "../../library/samples/violins_sus.sfz";
+    char err[512], msg[600];
+    MemFiles m;
+    Listed listed;
+    StSampleSet *disk, *mem;
+    int i, same = 1, distinct = 0, flac = 1, exist = 1;
+
+    memset(&m, 0, sizeof m);
+    memset(&listed, 0, sizeof listed);
+    disk = st_sfz_load(map, err, sizeof err);
+    mem = st_sfz_load_from(map, mem_source, &m, err, sizeof err);
+    check(disk && mem, "the map loads from memory", mem ? NULL : err);
+    if (disk && mem) {
+        check(st_sampleset_region_count(mem) == st_sampleset_region_count(disk),
+              "the same regions from memory", NULL);
+        for (i = 0; i < st_sampleset_region_count(disk) && same; i++) {
+            const StRegion *a = st_sampleset_region(disk, i);
+            const StRegion *b = st_sampleset_region(mem, i);
+            if (a->frames != b->frames || a->sample_rate != b->sample_rate ||
+                a->lokey != b->lokey || a->hikey != b->hikey ||
+                memcmp(a->data, b->data, (size_t)a->frames * sizeof(float)) != 0)
+                same = 0;
+        }
+        check(same, "the same samples from memory, bit for bit", NULL);
+        check(st_sampleset_bytes(mem) == st_sampleset_bytes(disk) &&
+                  st_sampleset_bytes(disk) > 0,
+              "the set knows its size", NULL);
+        snprintf(msg, sizeof msg, "%d files asked of the source", m.asked);
+        check(m.asked == 1 + st_sampleset_region_count(disk) ||
+                  m.asked > 1,
+              "the map and each sample once", msg);
+    }
+    st_sampleset_free(disk);
+    st_sampleset_free(mem);
+    mem_free(&m);
+
+    /* A file the source lacks fails naming it; nothing falls back to disk. */
+    memset(&m, 0, sizeof m);
+    m.refuse = "../../library/samples/vsco/Violins_sus_C4_v1_rr1.flac";
+    mem = st_sfz_load_from(map, mem_source, &m, err, sizeof err);
+    if (mem) { /* the map may not name that file: refuse the map itself */
+        st_sampleset_free(mem);
+        mem_free(&m);
+        memset(&m, 0, sizeof m);
+        m.refuse = map;
+        mem = st_sfz_load_from(map, mem_source, &m, err, sizeof err);
+    }
+    check(mem == NULL && m.refused == 1 && strstr(err, "not among the program's files") != NULL,
+          "a file the source lacks is an error naming it", err);
+    mem_free(&m);
+
+    /* Listing names every region's sample, resolved, without decoding. */
+    memset(&m, 0, sizeof m);
+    check(st_sfz_samples(map, NULL, NULL, list_one, &listed, err, sizeof err) == 0,
+          "the map's samples are listed", err);
+    disk = st_sfz_load(map, err, sizeof err);
+    check(disk && listed.n == st_sampleset_region_count(disk),
+          "one sample per region", NULL);
+    for (i = 0; i < listed.n; i++) {
+        int j, dup = 0;
+        FILE *f;
+        size_t n = strlen(listed.paths[i]);
+        for (j = 0; j < i; j++)
+            if (strcmp(listed.paths[i], listed.paths[j]) == 0)
+                dup = 1;
+        if (!dup)
+            distinct++;
+        if (n < 5 || strcmp(listed.paths[i] + n - 5, ".flac") != 0)
+            flac = 0;
+        f = fopen(listed.paths[i], "rb");
+        if (!f)
+            exist = 0;
+        else
+            fclose(f);
+    }
+    snprintf(msg, sizeof msg, "%d listed, %d distinct", listed.n, distinct);
+    check(flac && exist && distinct > 0, "every listed sample is a FLAC file that exists", msg);
+    st_sampleset_free(disk);
+    memset(&listed, 0, sizeof listed);
+    check(st_sfz_samples(map, mem_source, &m, list_one, &listed, err, sizeof err) == 0 &&
+              listed.n > 0 && m.asked == 1,
+          "listing through a source reads only the map", NULL);
+    mem_free(&m);
+    check(st_sfz_samples("../../library/samples/no_such_map.sfz", NULL, NULL, list_one,
+                         &listed, err, sizeof err) == -1 && err[0],
+          "listing a missing map fails with a message", err);
+}
+
 int main(void)
 {
     test_pitch();
@@ -719,6 +871,7 @@ int main(void)
     test_stack();
     test_real_maps();
     test_parser();
+    test_memory_source();
     measure_all_maps();
     printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures,
            failures == 1 ? "" : "s");

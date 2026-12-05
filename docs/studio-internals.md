@@ -20,6 +20,7 @@ use them, read [The advanced engine](advanced.md).
 | `studio_common.c` | Seeded RNG, dB and MIDI helpers, the ADSR, patch defaults |
 | `sonomorph_studio.c` | 16-bit dither and the seamless QOA encode |
 | `sonomorph_score.h` | The views over a parsed score (`advanced::score`); their bodies end `studio.c` |
+| `sonomorph_studio.h` | Opening with what the program supplies: a set source (decoded maps shared by studios, `advanced::Library`) and a file source (bytes in place of files, `advanced::Files`) |
 
 Every module follows three rules:
 
@@ -60,6 +61,15 @@ render needs:
 
 The warm-up exists so that a loop's first kept sample already carries the
 reverb and release tails of its end.
+
+The "decode samples" step is the slow one, and the only one that holds
+memory worth counting: the whole library is about 114 MB as float. A
+studio opened in a `Library` (`sono_studio_open_ex` with a set source)
+skips it for every map the library already holds: the studio keeps a
+pointer to the library's set, marked borrowed, and `free_score` leaves it
+alone. With a file source as well, the parse and the loader read their
+bytes from the program instead of `fopen`; the block path is the same
+either way.
 
 ## One block
 

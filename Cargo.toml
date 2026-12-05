@@ -71,6 +71,10 @@ name = "studio_live"
 required-features = ["render-advanced"]
 
 [[test]]
+name = "studio_library"
+required-features = ["render-advanced"]
+
+[[test]]
 name = "song"
 required-features = ["render"]
 
