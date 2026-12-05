@@ -97,7 +97,13 @@ independent, and none of it is needed to stay green.
 Done on 2026-12-04 ([chussenot/megablast#7](https://github.com/chussenot/megablast/pull/7)):
 the pin, then P7/P8, P11, P12 and P9 as separate commits, each behind
 its tests; a 300 s `audiocap` capture loops a theme across its seam in
-one studio at the same render load as before. P13 and P14 remain.
+one studio at the same render load as before. P13 and P14 followed on
+2026-12-05 ([chussenot/megablast#9](https://github.com/chussenot/megablast/pull/9)),
+on [the library](library-design.md) as built ([chussenot/sonomorph#16](https://github.com/chussenot/sonomorph/pull/16)):
+one `Library` for the four themes, warmed on the loader thread, and the
+rigs' files embedded by `build.rs` from `Score::inputs` and
+`Score::samples`. A 300 s capture is byte-identical; a theme change is
+a 1.5 ms parse where it was a 0.4 s decode.
 
 1. `rev = "<0.2.0 commit>"` in both `[dependencies.sonomorph]` and
    `[build-dependencies.sonomorph]`; `cargo update -p sonomorph`.
@@ -122,9 +128,9 @@ one studio at the same render load as before. P13 and P14 remain.
       device.
     - **P9**: key the render cache on `advanced::score::Score::open(score)?.inputs()`
       instead of hashing every `.inc` in sight.
-    - **P13, P14**: [the library design](library-design.md), once the
-      looping studio has been adopted and the cost of a cue change measured
-      again.
+    - **P13, P14**: [the library](library-design.md): `Library::open_from`
+      on the files `build.rs` embeds, `Studio::open_live_looping_in`,
+      `Library::warm` for the themes not yet asked for.
 
 ### BRYX
 
