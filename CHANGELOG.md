@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- A bus declared again is declared anew, in place, and the instruments already
+  on it follow (`tests/bus_redeclare.rs`); before, the second declaration took a
+  new bus that nothing could reach. `examples/guitar/solo_ir.score` plays the
+  solo through recorded 4x12 cabinets from sonosamples this way.
+
 - A plucked string, `wave=pluck` (extended Karplus-Strong: `pluck_decay=`,
   `pluck_bright=`, `pluck_pos=`, `pickup=`), that bends with glide, pitch
   ramps and vibrato; a pick burst on any synth (`pick=`, `pick_time=`);

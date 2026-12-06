@@ -699,11 +699,17 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
     if (!strcmp(cmd, "bus") || !strcmp(cmd, "master")) {
         int master = !strcmp(cmd, "master");
         Bus *b = NULL;
-        int first = 1;
+        int first = 1, redeclared = 0;
         if (!master) {
             if (nt < 2) return fail(s, file, ln, "bus needs a name", NULL);
-            if (s->nbus == MAX_BUS) return fail(s, file, ln, "too many buses", NULL);
-            b = &s->bus[s->nbus];
+            /* SONOMORPH: a bus declared again is declared anew, in place:
+             * the instruments already routed to it stay routed to it and
+             * hear the new settings, as a score's master line overrides
+             * the desk's. A palette can so re-voice a library bus. */
+            int at = find_bus(s, tok[1]);
+            if (at < 0 && s->nbus == MAX_BUS) return fail(s, file, ln, "too many buses", NULL);
+            redeclared = at >= 0;
+            b = &s->bus[redeclared ? at : s->nbus];
             memset(b, 0, sizeof *b);
             b->key = -1;
             snprintf(b->name, sizeof b->name, "%s", tok[1]);
@@ -765,7 +771,7 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
                 b->nsend++;
             } else return fail(s, file, ln, "unknown bus key", k);
         }
-        if (!master) s->nbus++;
+        if (!master && !redeclared) s->nbus++;
         return 0;
     }
 
