@@ -22,6 +22,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
   them after `desk.inc` by path. `tests/sonosamples_palettes.rs` renders
   every instrument when `SONOSAMPLES` names a checkout, and skips
   otherwise.
+- `scripts/fermata2score.py` maps guitar programs to `guitars.inc` and
+  choir programs to `voices.inc`, and with `--sonosamples DIR` plays
+  the sampled palettes and acoustic kits. `examples/fermata/rock.score`
+  is regenerated with the guitars.
 - `scripts/fermata2score.py`: samples a multi-track piece from the
   [Fermata-0.2B-v1](https://huggingface.co/haster/Fermata-0.2B-v1)
   symbolic-music model on a CPU and writes it as a `.score` on the
