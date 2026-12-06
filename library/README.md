@@ -23,6 +23,7 @@ inst cello sfz=@library/samples/celli_sus.sfz attack=0.1 release=0.3
 | `instruments/beats.inc` | Electronic genre voices: acid, reese and 808 basses, supersaw, pluck, wobble, arp, a pumped pad. |
 | `instruments/guitars.inc` | Synth guitar stand-ins (no CC0 guitar sample exists yet): power chord, palm mute, clean, funk. |
 | `instruments/voices.inc` | Synth voice stand-ins: ooh and aah formant pads, a breathy air voice. |
+| *sonosamples* | Sampled palettes kept out of this repository: keys, mallets, woodwinds, drums, hand percussion, soloists, electric keys, reeds, world. See [chussenot/sonosamples](https://github.com/chussenot/sonosamples). |
 | `samples/` | About 25 MB of orchestral samples (16-bit mono FLAC, 44.1 kHz) and their SFZ maps. See `samples/README.md`. |
 
 The desk, the orchestra and the electronic palette came from BRYX's
