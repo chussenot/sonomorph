@@ -21,7 +21,8 @@
 /* What an input is: the score itself, a file it includes, or a sample
  * map an instrument names. The samples a map names are not listed: they
  * are the library's, read when the score is opened. */
-enum { SONO_INPUT_SCORE = 0, SONO_INPUT_INCLUDE = 1, SONO_INPUT_SAMPLE_MAP = 2 };
+enum { SONO_INPUT_SCORE = 0, SONO_INPUT_INCLUDE = 1, SONO_INPUT_SAMPLE_MAP = 2,
+       SONO_INPUT_IMPULSE = 3 /* a bus's cab_ir= */ };
 
 typedef struct {
     char title[128];        /* `title <words>`, or empty */

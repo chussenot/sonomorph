@@ -100,6 +100,10 @@ void st_synth_patch_default(StSynthPatch *p)
     d.pitch_env_time = 0.04f;
     d.lfo[0].rate_hz = 5.5f;
     d.lfo[1].rate_hz = 0.2f;
+    d.pick_time = 0.006f;
+    d.pluck_decay = 4.0f;
+    d.pluck_bright = 0.5f;
+    d.pluck_pos = 0.13f;
     *p = d;
 }
 

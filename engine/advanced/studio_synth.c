@@ -27,6 +27,35 @@
  *    feedback solved in closed form, then a tanh saturator at the summing
  *    junction (the "solve linear, then saturate" approach of the same
  *    book), so the loop stays bounded at self-oscillation.
+ *  - Plucked string (wave=pluck): the extended Karplus-Strong string
+ *    (Karplus and Strong, CMJ 1983; Jaffe and Smith, "Extensions of the
+ *    Karplus-Strong plucked-string algorithm", CMJ 1983), i.e. a digital
+ *    waveguide lumped into one delay line of a period. Per sample:
+ *
+ *      x = line read one period less a sample back (cubic Lagrange)
+ *      y = rho * (a x[n] + (1 - 2a) x[n-1] + a x[n-2]) + excitation
+ *      write y; out = y - (y a pickup's distance back)
+ *
+ *    The loss filter is a symmetric three-tap FIR: its delay is exactly
+ *    one sample at every frequency, so the string is in tune without a
+ *    tuning all-pass, and its gain 1 - 4a sin^2(w/2) never exceeds one,
+ *    so the loop is stable for any a in 0..0.25. rho sets how long the
+ *    fundamental rings (pluck_decay), a how much faster the upper
+ *    partials die (pluck_bright); a is set from the period so that the
+ *    damping is per second, whatever the note and the sample rate (up to
+ *    a = 0.25, which a low string reaches first). The read is a
+ *    third-order Lagrange interpolator kept in its centre interval,
+ *    where its gain is also at most one: unlike an all-pass it has no
+ *    state, so the length can change every sample (a bend, a slide,
+ *    vibrato) without a transient.
+ *    The excitation is what an ideal pluck leaves on the string as a
+ *    pickup sees it (velocity): a partial n at sin(n pi pos) / n, which
+ *    is a rectangular pulse of width pos of a period; it is rounded by
+ *    two one-poles (a softer pick for a softer note) and fed in over the
+ *    first period. A pickup at p along the string senses sin(n pi p) of
+ *    partial n: a comb, y[n] - y[n - p period].
+ *  - Pick (pick=): white noise under a fast exponential, added to the
+ *    oscillators, or for a string fed into it.
  *  - Envelopes: StAdsr through st_env_* (studio_common.c). Glide and the
  *    pitch envelope are exponential ("RC") approaches that cover 99% of
  *    their way in glide_time / pitch_env_time, like the ADSR segments.
@@ -68,6 +97,23 @@
 /* Values below this are flushed to zero once per control step, so a
  * decaying filter never runs into denormals. */
 #define FLUSH_EPS 1e-15f
+
+/* wave=pluck. */
+#define PLUCK_MASK (ST_PLUCK_LEN - 1)
+/* The longest and shortest periods a string takes, in samples: the line
+ * less the interpolator's reach, and four samples. */
+#define PLUCK_MAX_PERIOD ((double)(ST_PLUCK_LEN - 8))
+#define PLUCK_MIN_PERIOD 4.0
+/* ln(1000): a decay time is to -60 dB. */
+#define LN1000 6.907755f
+/* pluck_bright=0: the partials' extra decay at 1 kHz, nepers per second
+ * (a 1 kHz partial is gone in under a second, a 3 kHz one in a tenth). */
+#define PLUCK_DAMP_MAX 8.0f
+/* A legato note (a hammer-on) takes this much of the pick's burst. */
+#define PICK_LEGATO 0.5f
+/* The string's level: brings a full-velocity pluck near the peak of the
+ * other waves (1.0), measured with the default pick position. */
+#define PLUCK_LEVEL 1.1f
 
 static float clampf(float x, float lo, float hi)
 {
@@ -404,6 +450,22 @@ static void control_step(StSynthVoice *v, const StVoiceMod *mod)
         g = tanf(PI_F * fc / v->rate);
     }
 
+    /* The string's losses: rho^(1/period) per sample takes the
+     * fundamental down 60 dB in pluck_decay seconds. */
+    if (p->wave == ST_WAVE_PLUCK) {
+        float t60 = p->pluck_decay > 0.01f ? p->pluck_decay : 0.01f;
+        float dull = 1.0f - clampf(p->pluck_bright, 0.0f, 1.0f);
+        /* The upper partials' extra decay, in nepers per second at
+         * 1 kHz (it grows with the square of the frequency): none at
+         * pluck_bright=1, PLUCK_DAMP_MAX at 0. The filter loses
+         * a (2 pi f / rate)^2 a period, rate * inc periods a second. */
+        float sigma = PLUCK_DAMP_MAX * (dull * dull) * (dull * dull);
+        float w1k = 2.0f * PI_F * 1000.0f / v->rate;
+        v->pl_rho = expf(-LN1000 / (t60 * (float)inc * v->rate));
+        v->pl_a = clampf(sigma / (w1k * w1k * (float)inc * v->rate),
+                         0.0f, 0.25f);
+    }
+
     float pl, pr;
     pan_gains(clampf(pan, -1.0f, 1.0f), &pl, &pr);
 
@@ -436,10 +498,49 @@ static void control_step(StSynthVoice *v, const StVoiceMod *mod)
 /* ------------------------------------------------------------------ */
 /* API.                                                                */
 
+/* Start the pick's burst at `scale` of the patch's level. */
+static void pick_start(StSynthVoice *v, float scale)
+{
+    const StSynthPatch *p = v->patch;
+    float t = p->pick_time > 0.0005f ? p->pick_time : 0.0005f;
+    v->pick_env = clampf(p->pick_level, 0.0f, 1.0f) * scale;
+    v->pick_coef = expf(-LN100 / (t * v->rate)); /* -40 dB in pick_time */
+}
+
+/* Pluck the strings: clear the lines and set up the excitation, a pulse
+ * one period long whose high part is the pick's share of the string.
+ * No two notes are picked at quite the same spot, so each string's pick
+ * position is drawn within +-10% of the patch's. */
+static void pluck_start(StSynthVoice *v, float note)
+{
+    const StSynthPatch *p = v->patch;
+    double period = (double)v->rate /
+                    (440.0 * exp2(((double)note - 69.0) / 12.0));
+    if (period > PLUCK_MAX_PERIOD)
+        period = PLUCK_MAX_PERIOD;
+    if (period < PLUCK_MIN_PERIOD)
+        period = PLUCK_MIN_PERIOD;
+    v->exc_n = v->exc_left = (int)(period + 0.5);
+    float pos = clampf(p->pluck_pos, 0.02f, 0.5f);
+    for (int k = 0; k < v->stack; k++) {
+        memset(v->pluck[k], 0, sizeof v->pluck[k]);
+        float at = pos * (1.0f + 0.1f * st_randf(&v->rng));
+        int hi = (int)(clampf(at, 0.02f, 0.5f) * (float)v->exc_n + 0.5f);
+        v->exc_hi[k] = hi < 1 ? 1 : hi;
+    }
+    /* Pick hardness: the pulse's edges are rounded by two one-poles, at
+     * about 2.5 kHz for the softest note and 9 kHz for the hardest. */
+    float fc = 2500.0f + 6500.0f * v->velocity * v->velocity;
+    if (fc > 0.4f * v->rate)
+        fc = 0.4f * v->rate;
+    v->exc_a = 1.0f - expf(-2.0f * PI_F * fc / v->rate);
+}
+
 void st_synth_start(StSynthVoice *v, const StSynthPatch *p, float rate,
                     float note, float velocity, uint32_t seed)
 {
-    memset(v, 0, sizeof *v);
+    /* All but the strings' delay lines, which only a string clears. */
+    memset(v, 0, offsetof(StSynthVoice, pluck));
     v->patch = p;
     v->rate = rate > 1000.0f ? rate : (float)ST_DEFAULT_RATE;
     v->active = 1;
@@ -456,6 +557,8 @@ void st_synth_start(StSynthVoice *v, const StSynthPatch *p, float rate,
                                     ? ST_SYNTH_MAX_STACK : p->stack);
     if (p->wave == ST_WAVE_NOISE)
         n = 1;
+    if (p->wave == ST_WAVE_PLUCK && n > ST_PLUCK_STRINGS)
+        n = ST_PLUCK_STRINGS;
     v->stack = n;
     float spread = clampf(p->stereo_spread, 0.0f, 1.0f);
     v->stereo = n > 1 && spread > 0.0f;
@@ -477,6 +580,13 @@ void st_synth_start(StSynthVoice *v, const StSynthPatch *p, float rate,
         v->lfo_hold[i] = st_randf(&v->rng);
     }
 
+    /* Drawn only by the patches that ask, so the others' random streams
+     * are the ones they always had. */
+    if (p->pick_level > 0.0f)
+        pick_start(v, 1.0f);
+    if (p->wave == ST_WAVE_PLUCK)
+        pluck_start(v, note);
+
     st_env_on(&v->amp_env);
     st_env_on(&v->filt_env);
     v->primed = 0;
@@ -495,6 +605,9 @@ void st_synth_legato(StSynthVoice *v, float note, float velocity)
         st_env_on(&v->amp_env);  /* attack from the current level */
         st_env_on(&v->filt_env);
     }
+    /* A hammer-on: no new pluck, a part of the pick's burst. */
+    if (v->patch->pick_level > 0.0f)
+        pick_start(v, PICK_LEGATO);
 }
 
 void st_synth_release(StSynthVoice *v)
@@ -520,6 +633,7 @@ int st_synth_render(StSynthVoice *v, const StVoiceMod *mod, float *l,
     const StFilterMode fmode = p->filter;
     const float sub_level = clampf(p->sub_level, 0.0f, 1.0f);
     const float noise_level = clampf(p->noise_level, 0.0f, 1.0f);
+    const float pickup = clampf(p->pickup_pos, 0.0f, 0.5f);
 
     /* Drive: tanh(g x) / tanh(g) with g = 1..8, so a full-scale input
      * stays at full scale while its shape squares off; cross-faded in
@@ -560,8 +674,80 @@ int st_synth_render(StSynthVoice *v, const StVoiceMod *mod, float *l,
 
         /* Oscillators. */
         float xl = 0.0f, xr = 0.0f;
+        float pick = 0.0f;
+        if (v->pick_env > 0.0f) {
+            pick = v->pick_env * st_randf(&v->rng);
+            v->pick_env *= v->pick_coef;
+            if (v->pick_env < 1e-4f)
+                v->pick_env = 0.0f;
+        }
         if (wave == ST_WAVE_NOISE) {
             xl = xr = st_randf(&v->rng);
+        } else if (wave == ST_WAVE_PLUCK) {
+            const int w = v->pl_w;
+            const float a = v->pl_a;
+            for (int k = 0; k < stack; k++) {
+                float *line = v->pluck[k];
+                double period = 1.0 / (inc * v->ratio[k]);
+                if (period > PLUCK_MAX_PERIOD)
+                    period = PLUCK_MAX_PERIOD;
+                if (period < PLUCK_MIN_PERIOD)
+                    period = PLUCK_MIN_PERIOD;
+                /* Read one period back, less the loss filter's sample:
+                 * four taps at di-1 .. di+2 samples back, the fraction
+                 * d in [1, 2) between the middle two. */
+                double back = period - 1.0;
+                int di = (int)back;
+                float d = (float)(back - (double)di) + 1.0f;
+                int at = w - di + 1;
+                float t0 = line[at & PLUCK_MASK];
+                float t1 = line[(at - 1) & PLUCK_MASK];
+                float t2 = line[(at - 2) & PLUCK_MASK];
+                float t3 = line[(at - 3) & PLUCK_MASK];
+                float d1 = d - 1.0f, d2 = d - 2.0f, d3 = d - 3.0f;
+                float x = -d1 * d2 * d3 * (1.0f / 6.0f) * t0 +
+                          d * d2 * d3 * 0.5f * t1 -
+                          d * d1 * d3 * 0.5f * t2 +
+                          d * d1 * d2 * (1.0f / 6.0f) * t3;
+                float y = v->pl_rho * (a * (x + v->pl_x2[k]) +
+                                       (1.0f - 2.0f * a) * v->pl_x1[k]);
+                v->pl_x2[k] = v->pl_x1[k];
+                v->pl_x1[k] = x;
+                /* The pluck, over the first period, and the pick. */
+                if (v->exc_left > 0) {
+                    int i_exc = v->exc_n - v->exc_left;
+                    float duty = (float)v->exc_hi[k] / (float)v->exc_n;
+                    float e = i_exc < v->exc_hi[k] ? 1.0f - duty : -duty;
+                    v->exc_lp[k][0] += v->exc_a * (e - v->exc_lp[k][0]);
+                    v->exc_lp[k][1] += v->exc_a *
+                                       (v->exc_lp[k][0] - v->exc_lp[k][1]);
+                    y += v->exc_lp[k][1];
+                }
+                y += pick;
+                if (fabsf(y) < FLUSH_EPS) /* a string left to die away */
+                    y = 0.0f;
+                line[w] = y;
+                /* The pickup: the string less itself a pickup's
+                 * distance back (linear between two samples). */
+                float s = y;
+                if (pickup > 0.0f) {
+                    double tau = (double)pickup * period;
+                    if (tau < 1.0)
+                        tau = 1.0;
+                    int ti = (int)tau;
+                    float tf = (float)(tau - (double)ti);
+                    float p0 = line[(w - ti) & PLUCK_MASK];
+                    float p1 = line[(w - ti - 1) & PLUCK_MASK];
+                    s -= p0 + tf * (p1 - p0);
+                }
+                s *= PLUCK_LEVEL;
+                xl += s * v->gain_l[k];
+                xr += s * v->gain_r[k];
+            }
+            if (v->exc_left > 0)
+                v->exc_left--;
+            v->pl_w = (w + 1) & PLUCK_MASK;
+            pick = 0.0f; /* it went into the string */
         } else {
             for (int k = 0; k < stack; k++) {
                 double dt = inc * v->ratio[k];
@@ -580,6 +766,8 @@ int st_synth_render(StSynthVoice *v, const StVoiceMod *mod, float *l,
         v->sub_phase = wrap1(v->sub_phase + 0.5 * inc);
         if (noise_level > 0.0f)
             common += noise_level * st_randf(&v->rng);
+        if (pick != 0.0f)
+            common += pick;
         xl += common;
         xr += common;
 

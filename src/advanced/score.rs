@@ -203,6 +203,9 @@ pub enum InputKind {
     /// A sample map an `sfz=` names. The samples the map names are not
     /// listed: they are the library's, read when the score is opened.
     SampleMap,
+    /// A recorded cabinet a bus's `cab_ir=` names (FLAC), read when the
+    /// score is opened.
+    ImpulseResponse,
 }
 
 /// A file the parse read, as the render would read it.
@@ -394,6 +397,7 @@ impl Score {
                     kind: match kind {
                         0 => InputKind::Score,
                         1 => InputKind::Include,
+                        3 => InputKind::ImpulseResponse,
                         _ => InputKind::SampleMap,
                     },
                 })
@@ -502,7 +506,7 @@ impl Score {
     }
 
     /// Every file the parse read, in the order it first met them: the
-    /// score first, then each include and sample map once, however many
+    /// score first, then each include, sample map and `cab_ir=` file once, however many
     /// times it is named. A render depends on these and on the samples
     /// the maps name.
     pub fn inputs(&self) -> &[Input] {
