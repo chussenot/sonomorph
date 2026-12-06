@@ -167,6 +167,15 @@ def load_sonosamples(root):
                     RANGES.setdefault(w[1], (min(lo), max(hi)))
 
 
+def score_path(path, score):
+    """A path as the score at `score` should write it: an absolute one as
+    given, a relative one (to the working directory) made relative to the
+    score's own directory, where the renderer resolves it."""
+    if os.path.isabs(path):
+        return path
+    return os.path.relpath(path, os.path.dirname(os.path.abspath(score)))
+
+
 # Played as power chords (root, fifth, octave): the amp distorts them together.
 POWER = {"gtr_power", "gtr_mute"}
 
@@ -331,6 +340,14 @@ def convert(a):
         per_track[trk] = per_track.get(trk, 0) + 1
 
     lib = {u for u in used if u not in SAMPLED_INC}
+    # Recorded cabinets: sonosamples re-voices guitars.inc's amp bus; the
+    # include must follow guitars.inc, so it goes after the palettes.
+    cabinets = []
+    if a.cabinets and any(INCLUDE[u.split("_")[0]] == "guitars" for u in lib):
+        inc = os.path.join(a.cabinets, "instruments", "guitar_cabinets.inc")
+        if not os.path.exists(inc):
+            sys.exit(f"--cabinets: no {inc}")
+        cabinets = [f"include {score_path(inc, a.out)}"]
     includes = ["desk"] + [f for f in ("orchestra", "electronic", "drumkit", "band", "guitars", "voices")
                            if any(INCLUDE[u.split("_")[0]] == f for u in lib)]
     sampled = sorted({SAMPLED_INC[u] for u in used if u in SAMPLED_INC})
@@ -347,7 +364,8 @@ def convert(a):
         f"length {beats(length)}",
         "tail 3",
         "seed 1",
-    ] + [f"include @library/instruments/{f}.inc" for f in includes] + [f"include {f}" for f in sampled] + lines
+    ] + [f"include @library/instruments/{f}.inc" for f in includes] + [
+        f"include {score_path(f, a.out)}" for f in sampled] + cabinets + lines
     open(a.out, "w").write("\n".join(out) + "\n")
     tracks = ", ".join(f"{plan[t]}:{n}" for t, n in sorted(per_track.items()))
     print(f"{a.out}: {bars} bars, {beats(length)} beats, {len(notes)} notes ({tracks}), "
@@ -381,6 +399,9 @@ def main():
     c.add_argument("--keep-last-bar", action="store_true")
     c.add_argument("--sonosamples", metavar="DIR",
                    help="a sonosamples checkout: play its sampled palettes where they fit a GM program")
+    c.add_argument("--cabinets", metavar="DIR",
+                   help="a sonosamples checkout: play the guitars through its recorded cabinets "
+                        "(instruments/guitar_cabinets.inc) in place of the modelled one")
     c.add_argument("--written-pitch", action="store_true", help="leave transposing instruments as generated")
     c.set_defaults(f=convert)
     a = p.parse_args()

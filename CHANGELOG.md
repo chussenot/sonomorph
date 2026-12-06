@@ -9,6 +9,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- `examples/guitar/solo.score` is played, not quantised: `compose_solo.py` places
+  each part off the grid (the lead behind the beat, strums spread across the
+  strings), bends late and a little flat before they settle, and writes the
+  lead's vibrato as pitch ramps that grow and drift, in place of a fixed LFO.
+
+- `fermata2score.py convert --cabinets DIR`: the guitars through sonosamples'
+  recorded cabinets; `examples/fermata/rock_cabinets.score` is the rock piece so.
+  `--sonosamples` now writes a relative checkout path relative to the score.
+
 - A bus declared again is declared anew, in place, and the instruments already
   on it follow (`tests/bus_redeclare.rs`); before, the second declaration took a
   new bus that nothing could reach. `examples/guitar/solo_ir.score` plays the

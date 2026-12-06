@@ -33,6 +33,7 @@ they were decoded from. `tests/fermata_examples.rs` renders both.
 |---|---|---|
 | `orchestral.score` | soundtrack, orchestral, three flats minor, 96 bpm; strings, cello, horn, trumpet, timpani | 21 bars, 629 notes, 93 % in key |
 | `rock.score` | popular, band, A minor, 130 bpm; two guitars, bass, drums | 24 bars, 343 notes, all in key |
+| `rock_cabinets.score` | the same notes, `--cabinets ../sonosamples`: the guitars through a recorded 4x12 | needs sonosamples next to this repository |
 
 ```sh
 cargo build --release --features render,render-advanced --bin sonomorph-render
@@ -90,8 +91,13 @@ length in 24ths of a quarter, a pitch and one of 16 velocities.
   harpsichord, organs, mallets, harp, solo violin, muted trumpet, saxes,
   woodwinds and a few world instruments then play its sampled palettes,
   and a drum track plays its acoustic kit and hand percussion on their
-  General MIDI keys. The score includes those palettes by absolute path,
+  General MIDI keys. The score includes those palettes by the path given:
+  an absolute one as written, a relative one made relative to the score,
   so it plays only where that checkout is.
+- **`--cabinets DIR`** (a sonosamples checkout too) plays the power chords
+  and palm mutes through its recorded 4x12 (`guitar_cabinets.inc`, which
+  re-voices `guitars.inc`'s amp bus) in place of the modelled cabinet.
+  It changes nothing for a piece without them.
 - **Drum keys are lowered by one.** This checkpoint writes them one too
   high (its card's known issues). Lowered, a track reads as a kit: kick,
   snare, closed hat.
