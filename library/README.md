@@ -18,6 +18,11 @@ inst cello sfz=@library/samples/celli_sus.sfz attack=0.1 release=0.3
 | `instruments/electronic.inc` | The analog-style synth palette: bass, sequence, pads, drone, air, glass. |
 | `instruments/drumkit.inc` | A drum machine on the synth: kick, snare, clap, hats, shaker, a pitched tom. The sampled kit is orchestral; this one grooves. |
 | `instruments/band.inc` | A rhythm section's bass and keyboards on the synth: a mono bass, an electric-piano-like "piano", a clavinet-like comping voice, synth-brass stabs. |
+| `instruments/sfx.inc` | Game effects on the synth: blip, select, confirm, error, zap, laser, boom, impact, rise, fall, sweep, bell, coin, click, tick, whoosh. |
+| `instruments/chip.inc` | 8-bit voices: pulse leads at three widths, a triangle bass, an arpeggio, a noise kit. |
+| `instruments/beats.inc` | Electronic genre voices: acid, reese and 808 basses, supersaw, pluck, wobble, arp, a pumped pad. |
+| `instruments/guitars.inc` | Synth guitar stand-ins (no CC0 guitar sample exists yet): power chord, palm mute, clean, funk. |
+| `instruments/voices.inc` | Synth voice stand-ins: ooh and aah formant pads, a breathy air voice. |
 | `samples/` | About 25 MB of orchestral samples (16-bit mono FLAC, 44.1 kHz) and their SFZ maps. See `samples/README.md`. |
 
 The desk, the orchestra and the electronic palette came from BRYX's

@@ -9,6 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- Five synth palettes in the library, 39 instruments, no samples:
+  `sfx.inc` (game effects), `chip.inc` (8-bit voices), `beats.inc`
+  (electronic genre voices), `guitars.inc` and `voices.inc` (stand-ins
+  until CC0 samples exist). `tests/synth_palettes.rs` renders every
+  instrument and checks it sounds and does not clip. Existing renders are
+  unchanged (docs/instrument-palettes.md, epic sono-baj).
 - `scripts/fermata2score.py`: samples a multi-track piece from the
   [Fermata-0.2B-v1](https://huggingface.co/haster/Fermata-0.2B-v1)
   symbolic-music model on a CPU and writes it as a `.score` on the
