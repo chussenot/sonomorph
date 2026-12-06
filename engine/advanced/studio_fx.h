@@ -230,4 +230,34 @@ typedef struct {
 void st_cab_init(StCab *c, float rate, int model);
 void st_cab_process(StCab *c, float *l, float *r, int n);
 
+/* SONOMORPH: convolution with an impulse response (a recorded cabinet):
+ * uniformly partitioned overlap-save. The response is cut into
+ * ST_CONV_B-sample partitions held as spectra; each block of ST_CONV_B
+ * input samples is transformed once (a 2 ST_CONV_B complex FFT) and
+ * multiplied against every partition through a frequency-domain delay
+ * line. Input is gathered ST_CONV_B samples at a time, so the output is
+ * late by exactly ST_CONV_B samples (1.3 ms at 48 kHz) whatever the block
+ * sizes it is called with. Everything is allocated in st_conv_init;
+ * st_conv_process neither allocates nor locks. One response, mono,
+ * applied to both channels. */
+#define ST_CONV_B 64
+#define ST_CONV_MAX 8192 /* the longest response, in samples */
+typedef struct {
+    int parts;              /* partitions of the response */
+    float *h;               /* parts spectra, 2 * ST_CONV_B complex each */
+    float *fdl[2];          /* per channel: parts input spectra, a ring */
+    int head;               /* the ring's newest spectrum */
+    float in[2][2 * ST_CONV_B];  /* the last two input blocks */
+    float out[2][ST_CONV_B];     /* the block being played out */
+    int fill;               /* input samples gathered in this block */
+    float *tw;              /* FFT twiddles (cos, sin), ST_CONV_B pairs */
+    float work[4 * ST_CONV_B], acc[4 * ST_CONV_B]; /* complex scratch */
+} StConv;
+
+/* ir: the response at the render's rate, len samples (cut at
+ * ST_CONV_MAX). Returns 0, or -1 out of memory. */
+int st_conv_init(StConv *c, const float *ir, int len);
+void st_conv_free(StConv *c);
+void st_conv_process(StConv *c, float *l, float *r, int n);
+
 #endif

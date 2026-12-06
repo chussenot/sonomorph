@@ -956,3 +956,136 @@ void st_cab_process(StCab *c, float *l, float *r, int n)
     for (int k = 0; k < ST_CAB_BANDS; k++)
         st_biquad_process(&c->band[k], l, r, n);
 }
+
+/* ----------------------------------------------------------- convolver */
+
+#define CONV_N (2 * ST_CONV_B) /* the transform size */
+
+/* In-place radix-2 complex FFT of CONV_N points, x interleaved re, im;
+ * inverse (unscaled) when inv. tw holds cos, sin of 2 pi k / CONV_N. */
+static void conv_fft(float *x, const float *tw, int inv)
+{
+    /* Bit reversal. */
+    for (int i = 1, j = 0; i < CONV_N; i++) {
+        int bit = CONV_N >> 1;
+        for (; j & bit; bit >>= 1)
+            j ^= bit;
+        j |= bit;
+        if (i < j) {
+            float tr = x[2 * i], ti = x[2 * i + 1];
+            x[2 * i] = x[2 * j];
+            x[2 * i + 1] = x[2 * j + 1];
+            x[2 * j] = tr;
+            x[2 * j + 1] = ti;
+        }
+    }
+    for (int len = 2; len <= CONV_N; len <<= 1) {
+        int step = CONV_N / len;
+        for (int s = 0; s < CONV_N; s += len) {
+            for (int k = 0; k < len / 2; k++) {
+                float wr = tw[2 * (k * step)];
+                float wi = inv ? tw[2 * (k * step) + 1] : -tw[2 * (k * step) + 1];
+                float *a = x + 2 * (s + k), *b = x + 2 * (s + k + len / 2);
+                float br = b[0] * wr - b[1] * wi, bi = b[0] * wi + b[1] * wr;
+                b[0] = a[0] - br;
+                b[1] = a[1] - bi;
+                a[0] += br;
+                a[1] += bi;
+            }
+        }
+    }
+}
+
+int st_conv_init(StConv *c, const float *ir, int len)
+{
+    memset(c, 0, sizeof *c);
+    if (len > ST_CONV_MAX)
+        len = ST_CONV_MAX;
+    if (len < 1)
+        len = 1;
+    c->parts = (len + ST_CONV_B - 1) / ST_CONV_B;
+    c->h = calloc((size_t)c->parts * 2 * CONV_N, sizeof(float));
+    c->fdl[0] = calloc((size_t)c->parts * 2 * CONV_N, sizeof(float));
+    c->fdl[1] = calloc((size_t)c->parts * 2 * CONV_N, sizeof(float));
+    c->tw = malloc(sizeof(float) * CONV_N);
+    if (!c->h || !c->fdl[0] || !c->fdl[1] || !c->tw) {
+        st_conv_free(c);
+        return -1;
+    }
+    for (int k = 0; k < CONV_N / 2; k++) {
+        c->tw[2 * k] = (float)cos(2.0 * 3.14159265358979323846 * k / CONV_N);
+        c->tw[2 * k + 1] = (float)sin(2.0 * 3.14159265358979323846 * k / CONV_N);
+    }
+    /* Each partition, zero-padded to CONV_N, as a spectrum; the inverse
+     * transform's 1 / CONV_N is folded in here. */
+    for (int p = 0; p < c->parts; p++) {
+        float *H = c->h + (size_t)p * 2 * CONV_N;
+        for (int k = 0; k < ST_CONV_B; k++) {
+            int i = p * ST_CONV_B + k;
+            H[2 * k] = i < len ? ir[i] / (float)CONV_N : 0.0f;
+        }
+        conv_fft(H, c->tw, 0);
+    }
+    return 0;
+}
+
+void st_conv_free(StConv *c)
+{
+    free(c->h);
+    free(c->fdl[0]);
+    free(c->fdl[1]);
+    free(c->tw);
+    c->h = c->fdl[0] = c->fdl[1] = c->tw = NULL;
+    c->parts = 0;
+}
+
+/* A full block is in c->in[ch][B..2B): convolve it, leave the result in
+ * c->out[ch]. */
+static void conv_block(StConv *c, int ch, int head)
+{
+    float *X = c->fdl[ch] + (size_t)head * 2 * CONV_N;
+    for (int k = 0; k < CONV_N; k++) {
+        X[2 * k] = c->in[ch][k];
+        X[2 * k + 1] = 0.0f;
+    }
+    conv_fft(X, c->tw, 0);
+    memset(c->acc, 0, sizeof c->acc);
+    for (int p = 0; p < c->parts; p++) {
+        int slot = head - p;
+        if (slot < 0)
+            slot += c->parts;
+        const float *Xp = c->fdl[ch] + (size_t)slot * 2 * CONV_N;
+        const float *H = c->h + (size_t)p * 2 * CONV_N;
+        for (int k = 0; k < CONV_N; k++) {
+            float xr = Xp[2 * k], xi = Xp[2 * k + 1];
+            float hr = H[2 * k], hi = H[2 * k + 1];
+            c->acc[2 * k] += xr * hr - xi * hi;
+            c->acc[2 * k + 1] += xr * hi + xi * hr;
+        }
+    }
+    conv_fft(c->acc, c->tw, 1);
+    /* Overlap-save: the second half is the block's linear convolution. */
+    for (int k = 0; k < ST_CONV_B; k++)
+        c->out[ch][k] = c->acc[2 * (ST_CONV_B + k)];
+    /* Slide: this block becomes the previous one. */
+    memmove(c->in[ch], c->in[ch] + ST_CONV_B, sizeof(float) * ST_CONV_B);
+}
+
+void st_conv_process(StConv *c, float *l, float *r, int n)
+{
+    if (!c->parts)
+        return;
+    float *x[2] = { l, r };
+    for (int i = 0; i < n; i++) {
+        for (int ch = 0; ch < 2; ch++) {
+            c->in[ch][ST_CONV_B + c->fill] = x[ch][i];
+            x[ch][i] = c->out[ch][c->fill];
+        }
+        if (++c->fill == ST_CONV_B) {
+            c->fill = 0;
+            c->head = c->head + 1 == c->parts ? 0 : c->head + 1;
+            conv_block(c, 0, c->head);
+            conv_block(c, 1, c->head);
+        }
+    }
+}

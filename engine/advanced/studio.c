@@ -27,7 +27,7 @@
  *       [lowcut=<Hz>] [highcut=<Hz>] [gain=<dB>]
  *   bus <name> [gain=<dB>] [hpf=<Hz>] [lowshelf=<Hz>:<dB>]
  *       [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>] [lpf=<Hz>]
- *       [amp=<drive 0..1>] [cab=4x12|1x12]
+ *       [amp=<drive 0..1>] [cab=4x12|1x12] [cab_ir=<file.flac>]
  *       [comp=<threshold dB>:<ratio>:<attack s>:<release s>[:<makeup dB>]]
  *       [key=<instrument>] [send=<aux>:<dB>]...
  *   master [gain=<dB>] [comp=...] [limit=<ceiling dB> | limit_tp=<ceiling dBTP>]
@@ -74,6 +74,7 @@
 #include "studio.h"
 #include "studio_fx.h"
 #include "studio_sampler.h"
+#include "../vendor/dr_flac.h"
 #include "studio_synth.h"
 
 /* SONOMORPH: the views over a parsed score (sonomorph_score.h). */
@@ -142,6 +143,9 @@ typedef struct {
     StAmp ampst;
     int cab;                 /* SONOMORPH: a cabinet after it, ST_CAB_* or 0 */
     StCab cabst;
+    char cab_ir[512];        /* SONOMORPH: a recorded cabinet (FLAC), or "" */
+    int has_conv;            /* its convolver is set up */
+    StConv conv;
     int key;                 /* instrument index keying the compressor, -1 none */
     Send sends[MAX_SENDS];
     int nsend;
@@ -749,6 +753,9 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
             } else if (!strcmp(k, "cab") && !master) {
                 b->cab = !strcmp(v, "4x12") ? ST_CAB_4X12 : !strcmp(v, "1x12") ? ST_CAB_1X12 : 0;
                 if (!b->cab) return fail(s, file, ln, "cab is 4x12 or 1x12", v);
+            } else if (!strcmp(k, "cab_ir") && !master) {
+                join(s, dir, v, b->cab_ir, sizeof b->cab_ir);
+                if (add_input(s, b->cab_ir, SONO_INPUT_IMPULSE)) return fail(s, file, ln, "out of memory", NULL);
             } else if (!strcmp(k, "key")) {
                 b->key = find_inst(s, v);
                 if (b->key < 0) return fail(s, file, ln, "key: unknown instrument (declare it first)", v);
@@ -1065,6 +1072,8 @@ static void free_score(Score *s)
         /* SONOMORPH: a set a source lent is the source's to free */
         if (!borrowed) st_sampleset_free(set);
     }
+    for (int i = 0; i < s->nbus; i++)
+        if (s->bus[i].has_conv) st_conv_free(&s->bus[i].conv);
     for (int i = 0; i < s->naux; i++) {
         if (!s->aux[i].ready) continue;
         if (s->aux[i].kind == 0) st_reverb_free(&s->aux[i].rv);
@@ -1260,6 +1269,61 @@ void st_studio_close(StStudio *st)
     free(st);
 }
 
+/* SONOMORPH: a bus's recorded cabinet. The FLAC file is read (through
+ * the program's files where it gave them), its channels averaged,
+ * brought to the render's rate (linear interpolation: a cabinet has
+ * little above 8 kHz to alias), cut at ST_CONV_MAX samples, and scaled
+ * to unit energy, so white noise keeps its level through it and only
+ * the cabinet's colour is heard. Not real-time: at open only. */
+static int load_impulse(Score *sp, Bus *bs, int rate, char *err, size_t errlen)
+{
+    unsigned int channels = 0, sr = 0;
+    drflac_uint64 total = 0;
+    float *pcm = NULL;
+    if (sp->files) {
+        size_t len = 0;
+        const unsigned char *bytes = sp->files(sp->files_ctx, bs->cab_ir, &len);
+        if (!bytes) { snprintf(err, errlen, "cab_ir: not among the program's files:"); return -1; }
+        pcm = drflac_open_memory_and_read_pcm_frames_f32(bytes, len, &channels, &sr, &total, NULL);
+    } else {
+        pcm = drflac_open_file_and_read_pcm_frames_f32(bs->cab_ir, &channels, &sr, &total, NULL);
+    }
+    if (!pcm || !channels || !sr || !total) {
+        if (pcm) drflac_free(pcm, NULL);
+        snprintf(err, errlen, "cab_ir: cannot read the FLAC file");
+        return -1;
+    }
+    double step = (double)sr / (double)rate;
+    long n = (long)((double)total / step);
+    if (n > ST_CONV_MAX) n = ST_CONV_MAX;
+    if (n < 1) n = 1;
+    float *ir = malloc(sizeof(float) * (size_t)n);
+    if (!ir) { drflac_free(pcm, NULL); snprintf(err, errlen, "cab_ir: out of memory"); return -1; }
+    double energy = 0.0;
+    for (long i = 0; i < n; i++) {
+        double at = (double)i * step;
+        drflac_uint64 a = (drflac_uint64)at;
+        double f = at - (double)a;
+        double x0 = 0.0, x1 = 0.0;
+        for (unsigned int c = 0; c < channels; c++) {
+            x0 += pcm[a * channels + c];
+            x1 += a + 1 < total ? pcm[(a + 1) * channels + c] : 0.0f;
+        }
+        double y = (x0 + f * (x1 - x0)) / (double)channels;
+        ir[i] = (float)y;
+        energy += y * y;
+    }
+    drflac_free(pcm, NULL);
+    if (energy <= 0.0) { free(ir); snprintf(err, errlen, "cab_ir: the response is silent"); return -1; }
+    float g = (float)(1.0 / sqrt(energy));
+    for (long i = 0; i < n; i++) ir[i] *= g;
+    int rc = st_conv_init(&bs->conv, ir, (int)n);
+    free(ir);
+    if (rc) { snprintf(err, errlen, "cab_ir: out of memory"); return -1; }
+    bs->has_conv = 1;
+    return 0;
+}
+
 /* studio_open's `live`. */
 enum { OPEN_RENDER = 0, OPEN_LIVE = 1, OPEN_LIVE_LOOP = 2 };
 
@@ -1347,6 +1411,10 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
         if (bs->has_comp) st_comp_init(&bs->comp, R, &bs->compp);
         if (bs->has_amp) st_amp_init(&bs->ampst, R, bs->amp);
         if (bs->cab) st_cab_init(&bs->cabst, R, bs->cab);
+        if (bs->cab_ir[0]) {
+            char e[512] = "";
+            if (load_impulse(sp, bs, R, e, sizeof e)) { fail(sp, path, 0, e, bs->cab_ir); goto fail; }
+        }
     }
     if (sp->master_has_comp) st_comp_init(&sp->master_comp, R, &sp->master_compp);
     double spb0 = 60.0 / sp->tempo_bpm[0];
@@ -1819,6 +1887,7 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
         Bus *bs = &sp->bus[b];
         if (bs->has_amp) st_amp_process(&bs->ampst, bbuf[b][0], bbuf[b][1], n);
         if (bs->cab) st_cab_process(&bs->cabst, bbuf[b][0], bbuf[b][1], n);
+        if (bs->has_conv) st_conv_process(&bs->conv, bbuf[b][0], bbuf[b][1], n);
         for (int q = 0; q < bs->neq; q++) st_biquad_process(&bs->eq[q], bbuf[b][0], bbuf[b][1], n);
         if (bs->has_comp)
             st_comp_process(&bs->comp, bbuf[b][0], bbuf[b][1],
