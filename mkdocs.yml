@@ -13,6 +13,7 @@ nav:
       - The chip8 engine: chip8.md
       - The advanced engine: advanced.md
       - The .score language: score-language.md
+      - Scores from a model: fermata.md
   - Internals:
       - Architecture: architecture.md
       - Inside chip8: chip8-internals.md
