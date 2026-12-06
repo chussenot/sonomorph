@@ -103,7 +103,7 @@ sharp: `F#3`).
 | `include <path> [at=<beat>] [transpose=<semitones>] [times=<n> every=<beats>] [inst=<from>:<to>]... [vel=<±n>]` | Another file: an instrument library, or a pattern placed in time, once or `times` times `every` beats apart, on other instruments or at another velocity (see Patterns). |
 | `aux <name> reverb preset=room\|stage\|hall\|long [rt60= predelay= size= damping= lowcut= width= mod=] [gain=<dB>]` | A reverb return. |
 | `aux <name> delay time=<beats> [time_r=<beats>] feedback= [pingpong=1] [lowcut=<Hz>] [highcut=<Hz>] [gain=<dB>]` | A delay return. |
-| `bus <name> [gain=<dB>] [hpf=<Hz>] [lowshelf=<Hz>:<dB>] [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>] [amp=<drive 0..1>] [comp=<threshold dB>:<ratio>:<attack s>:<release s>[:<makeup dB>]] [key=<instrument>] [send=<aux>:<dB>]...` | A group bus: an amp, EQ, a compressor (keyed by an instrument's notes for sidechain ducking), sends. `amp=` distorts the summed bus before its EQ (which then acts as the cabinet): a 110 Hz tightening high-pass, an asymmetric tanh driven +6 to +40 dB at twice the rate, a DC block. Chords played into it distort together, as through a guitar amp. |
+| `bus <name> [gain=<dB>] [hpf=<Hz>] [lowshelf=<Hz>:<dB>] [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>] [amp=<drive 0..1>] [cab=4x12\|1x12] [comp=<threshold dB>:<ratio>:<attack s>:<release s>[:<makeup dB>]] [key=<instrument>] [send=<aux>:<dB>]...` | A group bus: an amp, EQ, a compressor (keyed by an instrument's notes for sidechain ducking), sends. `amp=` distorts the summed bus before its EQ (which then acts as the cabinet): a 110 Hz tightening high-pass, an asymmetric tanh driven +6 to +40 dB at twice the rate, a DC block. Chords played into it distort together, as through a guitar amp. `cab=` follows it with a guitar cabinet as a close microphone hears it: a resonant low cut, a low-mid dip, a presence peak and a fourth-order fall above it (4x12: closed back, darker; 1x12: open back, lighter). |
 | `master [gain=<dB>] [comp=...] [limit=<ceiling dBFS> \| limit_tp=<ceiling dBTP>]` | The master: gain, compressor, limiter. `limit=` holds the sample peaks under the ceiling; `limit_tp=` holds the true peaks too, the ones a converter draws between samples (measured on a 4x oversampled copy, as ITU-R BS.1770 does), for a file that must meet a dBTP ceiling. One or the other: the last written wins, so a score's `master` overrides the desk's. The true-peak limiter's latency is 5.5 ms (the sample-peak one's 5 ms). |
 | `inst <name> sfz=<path> \| synth [bus=<name>] [gain=<dB>] [pan=-1..1] [send=<aux>:<dB>]... [poly=<voices>]`, then patch keys | An instrument (see below). |
 | `note <beat> <beats> <inst> <pitch> <velocity 1..127> [legato]` | A note. Pitch is a MIDI number (may be fractional) or a name (`E4`, `F#3`, `Bb2`). |
@@ -115,7 +115,7 @@ sharp: `F#3`).
 `velcurve=`, `offset=`, `tune=`, `stack=`, `stack_detune=`,
 `stack_delay=`, `spread=`.
 
-**Synth patch keys:** `wave=saw|square|pulse|triangle|sine|noise`, `pw=`,
+**Synth patch keys:** `wave=saw|square|pulse|triangle|sine|noise|pluck`, `pw=`,
 `stack=`, `detune=`, `spread=`, `sub=`, `noise=`, the amplitude envelope
 (`attack=`, `decay=`, `sustain=`, `release=`), the filter
 (`filter=none|lp|hp|bp|ladder`, `cutoff=`, `res=`, `keytrack=`,
@@ -123,6 +123,18 @@ sharp: `F#3`).
 `velcutoff=`), `drive=`, `pitchenv=<semitones>`, `pitchtime=`, `glide=`,
 `mono=1`, and two LFOs (`lfo1=<shape>:<rate Hz>:<delay s>`, `lfo1_pitch=`,
 `lfo1_cutoff=`, `lfo1_amp=`, `lfo1_pan=`, `lfo1_pw=`, and `lfo2_*`).
+
+`wave=pluck` is a plucked string (extended Karplus-Strong): a delay line
+one period long, closed through a loss filter, whose length follows the
+pitch every sample, so glide, `ramp <inst>.pitch` bends and vibrato bend
+the string. `pluck_decay=<s>` is how long the fundamental takes to fall
+60 dB, `pluck_bright=<0..1>` how long the upper partials ring (0: they
+die in well under a second), `pluck_pos=<0..0.5>` where it is picked along
+the string (near the bridge is thinner), `pickup=<0..0.5>` where a pickup
+hears it (0: none). A stack of up to two strings doubles the part.
+`pick=<0..1>` with `pick_time=<s>` adds a burst of noise at the start of
+a note, on any wave (on a string it goes into the string); a legato note
+gets half of it, like a hammer-on.
 
 ### Patterns
 

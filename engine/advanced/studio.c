@@ -26,7 +26,8 @@
  *   aux <name> delay time=<beats> [time_r=<beats>] feedback= [pingpong=1]
  *       [lowcut=<Hz>] [highcut=<Hz>] [gain=<dB>]
  *   bus <name> [gain=<dB>] [hpf=<Hz>] [lowshelf=<Hz>:<dB>]
- *       [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>] [amp=<drive 0..1>]
+ *       [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>] [lpf=<Hz>]
+ *       [amp=<drive 0..1>] [cab=4x12|1x12]
  *       [comp=<threshold dB>:<ratio>:<attack s>:<release s>[:<makeup dB>]]
  *       [key=<instrument>] [send=<aux>:<dB>]...
  *   master [gain=<dB>] [comp=...] [limit=<ceiling dB> | limit_tp=<ceiling dBTP>]
@@ -35,12 +36,18 @@
  *       [send=<aux>:<dB>]... [poly=<voices>] then patch keys:
  *     sampler: attack= decay= sustain= release= velcurve= offset= tune=
  *              stack= stack_detune= stack_delay= spread=
- *     synth:   wave=saw|square|pulse|triangle|sine|noise pw= stack=
+ *     synth:   wave=saw|square|pulse|triangle|sine|noise|pluck pw= stack=
  *              detune= spread= sub= noise= attack= decay= sustain=
  *              release= filter=none|lp|hp|bp|ladder cutoff= res=
  *              keytrack= fenv=<octaves> fattack= fdecay= fsustain=
  *              frelease= velcutoff= drive= pitchenv=<semitones>
  *              pitchtime= glide= mono=1
+ *              pick=<0..1> pick_time=<s>: a burst of noise at the start
+ *              of a note (a pick, a hammer, a breath), any wave
+ *              wave=pluck is a plucked string (at most two in a stack):
+ *              pluck_decay=<s to -60 dB> pluck_bright=<0..1>
+ *              pluck_pos=<0..0.5, the pick along the string>
+ *              pickup=<0..0.5, the pickup along the string; 0 = none>
  *              lfo1=<shape>:<rate Hz>:<delay s> lfo1_pitch=<cents>
  *              lfo1_cutoff=<oct> lfo1_amp= lfo1_pan= lfo1_pw= (lfo2_* too)
  *
@@ -133,6 +140,8 @@ typedef struct {
     int has_amp;             /* SONOMORPH: an amp stage, drive in amp */
     float amp;
     StAmp ampst;
+    int cab;                 /* SONOMORPH: a cabinet after it, ST_CAB_* or 0 */
+    StCab cabst;
     int key;                 /* instrument index keying the compressor, -1 none */
     Send sends[MAX_SENDS];
     int nsend;
@@ -331,6 +340,7 @@ static StWave parse_wave(const char *v)
     if (!strcmp(v, "triangle")) return ST_WAVE_TRIANGLE;
     if (!strcmp(v, "sine")) return ST_WAVE_SINE;
     if (!strcmp(v, "noise")) return ST_WAVE_NOISE;
+    if (!strcmp(v, "pluck")) return ST_WAVE_PLUCK;
     return ST_WAVE_SAW;
 }
 
@@ -381,6 +391,12 @@ static int synth_key(StSynthPatch *p, const char *k, const char *v)
     else if (!strcmp(k, "pitchtime")) p->pitch_env_time = f;
     else if (!strcmp(k, "glide")) p->glide_time = f;
     else if (!strcmp(k, "mono")) p->mono = atoi(v);
+    else if (!strcmp(k, "pick")) p->pick_level = f;
+    else if (!strcmp(k, "pick_time")) p->pick_time = f;
+    else if (!strcmp(k, "pluck_decay")) p->pluck_decay = f;
+    else if (!strcmp(k, "pluck_bright")) p->pluck_bright = f;
+    else if (!strcmp(k, "pluck_pos")) p->pluck_pos = f;
+    else if (!strcmp(k, "pickup")) p->pickup_pos = f;
     else if (!strncmp(k, "lfo", 3) && (k[3] == '1' || k[3] == '2')) {
         StLfo *l = &p->lfo[k[3] - '1'];
         const char *sub = k + 4;
@@ -730,6 +746,9 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
                 b->amp = (float)atof(v);
                 b->has_amp = 1;
                 if (b->amp < 0.0f || b->amp > 1.0f) return fail(s, file, ln, "amp is 0..1", v);
+            } else if (!strcmp(k, "cab") && !master) {
+                b->cab = !strcmp(v, "4x12") ? ST_CAB_4X12 : !strcmp(v, "1x12") ? ST_CAB_1X12 : 0;
+                if (!b->cab) return fail(s, file, ln, "cab is 4x12 or 1x12", v);
             } else if (!strcmp(k, "key")) {
                 b->key = find_inst(s, v);
                 if (b->key < 0) return fail(s, file, ln, "key: unknown instrument (declare it first)", v);
@@ -1327,6 +1346,7 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
         }
         if (bs->has_comp) st_comp_init(&bs->comp, R, &bs->compp);
         if (bs->has_amp) st_amp_init(&bs->ampst, R, bs->amp);
+        if (bs->cab) st_cab_init(&bs->cabst, R, bs->cab);
     }
     if (sp->master_has_comp) st_comp_init(&sp->master_comp, R, &sp->master_compp);
     double spb0 = 60.0 / sp->tempo_bpm[0];
@@ -1798,6 +1818,7 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
     for (int b = 0; b < sp->nbus; b++) {
         Bus *bs = &sp->bus[b];
         if (bs->has_amp) st_amp_process(&bs->ampst, bbuf[b][0], bbuf[b][1], n);
+        if (bs->cab) st_cab_process(&bs->cabst, bbuf[b][0], bbuf[b][1], n);
         for (int q = 0; q < bs->neq; q++) st_biquad_process(&bs->eq[q], bbuf[b][0], bbuf[b][1], n);
         if (bs->has_comp)
             st_comp_process(&bs->comp, bbuf[b][0], bbuf[b][1],

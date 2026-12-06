@@ -23,6 +23,14 @@
  * st_synth_render calls, so how a render is split into calls does not
  * change the output (only the StVoiceMod values a call carries do).
  *
+ * wave=pluck replaces the oscillators with a plucked string: a delay line
+ * one period long, closed through a loss filter (see studio_synth.c). Its
+ * length follows the voice's pitch sample by sample, so glide, pitch
+ * ramps and vibrato bend the string. The lines live in the voice (no
+ * heap): ST_PLUCK_STRINGS of ST_PLUCK_LEN samples, so the lowest note a
+ * string reaches is rate / (ST_PLUCK_LEN - 8) Hz (11.7 Hz at 48 kHz,
+ * 47 Hz at 192 kHz); below that it stays at that pitch.
+ *
  * Level: a single centred oscillator at full velocity comes out at peak
  * 1.0 on each channel (the equal-power pan law is normalised so centre is
  * unity); a stack of N copies is scaled by 1/sqrt(N).
@@ -37,6 +45,10 @@
 #define ST_SYNTH_MAX_STACK 7
 /* Samples per control-rate step (modulation is ramped across it). */
 #define ST_SYNTH_CTRL 8
+/* wave=pluck: strings per voice (a stack of two is a doubled part) and
+ * the length of each one's delay line, a power of two. */
+#define ST_PLUCK_STRINGS 2
+#define ST_PLUCK_LEN 4096
 
 typedef struct {
     const StSynthPatch *patch;
@@ -76,6 +88,23 @@ typedef struct {
     /* Filter state: [channel][ic1eq, ic2eq] for the SVF, [channel][s1..s4]
      * for the ladder. */
     float flt[2][4];
+
+    /* The pick's noise burst: its level now, and its decay per sample. */
+    float pick_env, pick_coef;
+
+    /* wave=pluck. The excitation is fed in over the first period
+     * (exc_left samples to go, exc_n in all, the first exc_hi[k] of them
+     * the high part of the pulse), shaped by two one-poles (exc_lp). */
+    int pl_w;               /* where the next sample is written */
+    int exc_left, exc_n;
+    int exc_hi[ST_PLUCK_STRINGS];
+    float exc_a;            /* the one-poles' coefficient (pick hardness) */
+    float exc_lp[ST_PLUCK_STRINGS][2];
+    float pl_x1[ST_PLUCK_STRINGS], pl_x2[ST_PLUCK_STRINGS]; /* loss FIR */
+    float pl_rho;           /* loop gain per period (control rate) */
+    float pl_a;             /* loss FIR's outer taps (control rate) */
+    /* Last, so a note that is not a string never touches them. */
+    float pluck[ST_PLUCK_STRINGS][ST_PLUCK_LEN];
 } StSynthVoice;
 
 /* Start a note. velocity 0..1; seed drives the copies' start phases, the

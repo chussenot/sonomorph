@@ -213,4 +213,21 @@ typedef struct {
 void st_amp_init(StAmp *a, float rate, float drive);
 void st_amp_process(StAmp *a, float *l, float *r, int n);
 
+/* SONOMORPH: a guitar cabinet, as a close microphone hears it: what
+ * follows an amp. A speaker in a box is a band-pass with a character:
+ * a resonant high-pass where the cone and the box resonate, a dip in
+ * the low mids, a presence peak where the cone breaks up, and above
+ * that a fall far steeper than an EQ band's (fourth order here), which
+ * is what takes the fizz off a distorted signal. A fixed cascade of
+ * ST_CAB_BANDS biquads. Models: ST_CAB_4X12 (closed back: deep, dark)
+ * and ST_CAB_1X12 (open back: lighter lows, more upper mids). */
+#define ST_CAB_BANDS 6
+enum { ST_CAB_4X12 = 1, ST_CAB_1X12 = 2 };
+typedef struct {
+    StBiquad band[ST_CAB_BANDS];
+} StCab;
+
+void st_cab_init(StCab *c, float rate, int model);
+void st_cab_process(StCab *c, float *l, float *r, int n);
+
 #endif

@@ -77,7 +77,8 @@ typedef struct {
 
 typedef enum {
     ST_WAVE_SAW = 0, ST_WAVE_SQUARE, ST_WAVE_PULSE, ST_WAVE_TRIANGLE,
-    ST_WAVE_SINE, ST_WAVE_NOISE
+    ST_WAVE_SINE, ST_WAVE_NOISE,
+    ST_WAVE_PLUCK             /* a plucked string (studio_synth.h) */
 } StWave;
 
 typedef enum {
@@ -122,6 +123,16 @@ typedef struct {
     float glide_time;      /* seconds; legato glide when > 0 */
     int mono;              /* 1: one voice per instrument, legato */
     StLfo lfo[2];
+    /* A pick: a burst of noise at the start of a note (0 = none), dying
+     * away over pick_time seconds. Any wave; a plucked string takes it
+     * into the string instead of beside it. */
+    float pick_level;      /* 0..1 */
+    float pick_time;       /* seconds to -40 dB */
+    /* ST_WAVE_PLUCK only. */
+    float pluck_decay;     /* seconds for the fundamental to fall 60 dB */
+    float pluck_bright;    /* 0..1: how long the high partials ring */
+    float pluck_pos;       /* 0..0.5: where the pick is along the string */
+    float pickup_pos;      /* 0..0.5: where the pickup is; 0 = none */
 } StSynthPatch;
 
 void st_synth_patch_default(StSynthPatch *p);

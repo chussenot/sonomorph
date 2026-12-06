@@ -926,3 +926,33 @@ void st_amp_process(StAmp *a, float *l, float *r, int n)
         }
     }
 }
+
+/* ------------------------------------------------------------------ cab */
+
+void st_cab_init(StCab *c, float rate, int model)
+{
+    memset(c, 0, sizeof *c);
+    /* The top: two low-pass sections with the Q of a fourth-order
+     * Butterworth (0.541, 1.307), -24 dB per octave past the corner. */
+    if (model == ST_CAB_1X12) {
+        st_biquad_highpass(&c->band[0], rate, 95.0f, 0.9f);
+        st_biquad_peak(&c->band[1], rate, 400.0f, 0.9f, -2.0f);
+        st_biquad_peak(&c->band[2], rate, 1400.0f, 1.0f, 2.0f);
+        st_biquad_peak(&c->band[3], rate, 3000.0f, 1.6f, 4.5f);
+        st_biquad_lowpass(&c->band[4], rate, 5600.0f, 0.541f);
+        st_biquad_lowpass(&c->band[5], rate, 5600.0f, 1.307f);
+    } else {
+        st_biquad_highpass(&c->band[0], rate, 75.0f, 1.1f);
+        st_biquad_peak(&c->band[1], rate, 450.0f, 0.8f, -3.5f);
+        st_biquad_peak(&c->band[2], rate, 1200.0f, 1.0f, 1.5f);
+        st_biquad_peak(&c->band[3], rate, 2600.0f, 1.4f, 4.5f);
+        st_biquad_lowpass(&c->band[4], rate, 4800.0f, 0.541f);
+        st_biquad_lowpass(&c->band[5], rate, 4800.0f, 1.307f);
+    }
+}
+
+void st_cab_process(StCab *c, float *l, float *r, int n)
+{
+    for (int k = 0; k < ST_CAB_BANDS; k++)
+        st_biquad_process(&c->band[k], l, r, n);
+}
