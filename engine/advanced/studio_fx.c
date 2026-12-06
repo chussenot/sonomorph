@@ -879,3 +879,50 @@ void st_limiter_process(StLimiter *lm, float *l, float *r, int n)
         lm->t++;
     }
 }
+
+/* ------------------------------------------------------------------ amp */
+
+void st_amp_init(StAmp *a, float rate, float drive)
+{
+    memset(a, 0, sizeof *a);
+    if (drive < 0.0f) drive = 0.0f;
+    if (drive > 1.0f) drive = 1.0f;
+    a->pre = powf(10.0f, (6.0f + 34.0f * drive) / 20.0f);
+    /* The shaper's output sits near +-1 whatever the drive: bring it
+     * down to about the level a clean bus would have had. */
+    a->out = 0.25f;
+    a->hp_a = expf(-2.0f * 3.14159265f * 110.0f / rate);
+    a->dc_a = expf(-2.0f * 3.14159265f * 12.0f / rate);
+}
+
+/* Asymmetric: the positive half clips harder, which adds the even
+ * harmonics a valve stage has; the offset it leaves is DC-blocked. */
+static inline float amp_shape(float x)
+{
+    return tanhf(x + 0.2f) - 0.19737532f; /* tanh(0.2) */
+}
+
+void st_amp_process(StAmp *a, float *l, float *r, int n)
+{
+    float *ch[2] = { l, r };
+    for (int c = 0; c < 2; c++) {
+        float *x = ch[c];
+        for (int k = 0; k < n; k++) {
+            /* Tighten: one-pole high-pass. */
+            float in = x[k];
+            float hp = a->hp_a * (a->hp_y[c] + in - a->hp_xl[c]);
+            a->hp_xl[c] = in;
+            a->hp_y[c] = hp;
+            /* Shape at twice the rate: the midpoint and the sample. */
+            float s = a->pre * hp;
+            float m = 0.5f * (a->prev[c] + s);
+            a->prev[c] = s;
+            float y = 0.5f * (amp_shape(m) + amp_shape(s));
+            /* DC block. */
+            float d = y - a->dc_x[c] + a->dc_a * a->dc_y[c];
+            a->dc_x[c] = y;
+            a->dc_y[c] = d;
+            x[k] = d * a->out;
+        }
+    }
+}

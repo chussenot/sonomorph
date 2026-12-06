@@ -26,7 +26,7 @@
  *   aux <name> delay time=<beats> [time_r=<beats>] feedback= [pingpong=1]
  *       [lowcut=<Hz>] [highcut=<Hz>] [gain=<dB>]
  *   bus <name> [gain=<dB>] [hpf=<Hz>] [lowshelf=<Hz>:<dB>]
- *       [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>]
+ *       [highshelf=<Hz>:<dB>] [peak=<Hz>:<q>:<dB>] [amp=<drive 0..1>]
  *       [comp=<threshold dB>:<ratio>:<attack s>:<release s>[:<makeup dB>]]
  *       [key=<instrument>] [send=<aux>:<dB>]...
  *   master [gain=<dB>] [comp=...] [limit=<ceiling dB> | limit_tp=<ceiling dBTP>]
@@ -130,6 +130,9 @@ typedef struct {
     int has_comp;
     StCompParams compp;
     StComp comp;
+    int has_amp;             /* SONOMORPH: an amp stage, drive in amp */
+    float amp;
+    StAmp ampst;
     int key;                 /* instrument index keying the compressor, -1 none */
     Send sends[MAX_SENDS];
     int nsend;
@@ -723,6 +726,10 @@ static int parse_line(Score *s, const char *file, int ln, const char *dir, char 
             } else if (!strcmp(k, "comp")) {
                 if (parse_comp(v, &b->compp)) return fail(s, file, ln, "bad comp", v);
                 b->has_comp = 1;
+            } else if (!strcmp(k, "amp") && !master) {
+                b->amp = (float)atof(v);
+                b->has_amp = 1;
+                if (b->amp < 0.0f || b->amp > 1.0f) return fail(s, file, ln, "amp is 0..1", v);
             } else if (!strcmp(k, "key")) {
                 b->key = find_inst(s, v);
                 if (b->key < 0) return fail(s, file, ln, "key: unknown instrument (declare it first)", v);
@@ -1319,6 +1326,7 @@ static StStudio *studio_open(const char *path, int rate, const char *library, in
             else st_biquad_peak(bq, R, e->hz, e->a, e->b);
         }
         if (bs->has_comp) st_comp_init(&bs->comp, R, &bs->compp);
+        if (bs->has_amp) st_amp_init(&bs->ampst, R, bs->amp);
     }
     if (sp->master_has_comp) st_comp_init(&sp->master_comp, R, &sp->master_compp);
     double spb0 = 60.0 / sp->tempo_bpm[0];
@@ -1789,6 +1797,7 @@ int st_studio_block(StStudio *st, const float **left, const float **right)
     /* Buses: EQ, compressor (optionally keyed), gain, sends, master. */
     for (int b = 0; b < sp->nbus; b++) {
         Bus *bs = &sp->bus[b];
+        if (bs->has_amp) st_amp_process(&bs->ampst, bbuf[b][0], bbuf[b][1], n);
         for (int q = 0; q < bs->neq; q++) st_biquad_process(&bs->eq[q], bbuf[b][0], bbuf[b][1], n);
         if (bs->has_comp)
             st_comp_process(&bs->comp, bbuf[b][0], bbuf[b][1],
