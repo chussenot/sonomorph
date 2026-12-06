@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- `fermata2score.py convert --cabinets DIR`: the guitars through sonosamples'
+  recorded cabinets; `examples/fermata/rock_cabinets.score` is the rock piece so.
+  `--sonosamples` now writes a relative checkout path relative to the score.
+
 - A bus declared again is declared anew, in place, and the instruments already
   on it follow (`tests/bus_redeclare.rs`); before, the second declaration took a
   new bus that nothing could reach. `examples/guitar/solo_ir.score` plays the
