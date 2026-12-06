@@ -16,7 +16,9 @@ BEAT is a quarter note inside the bar, SUBPOS and DURATION are ticks at
 24 per quarter, VELOCITY is one of 16 bins, TRK_i indexes the plan.
 """
 import argparse
+import glob
 import json
+import os
 import re
 import sys
 
@@ -125,9 +127,44 @@ RANGES = {
     "strings_high_pizz": (52, 89), "strings_low_pizz": (33, 80), "strings_mid_trem": (45, 89),
     "brass_horns": (30, 80), "brass_trumpets": (50, 87), "brass_trombones": (31, 68), "brass_low": (26, 65),
     "timpani": (39, 57),
+    "gtr_power": (40, 76), "gtr_mute": (40, 70), "gtr_clean": (40, 88), "gtr_funk": (45, 84),
+    "voice_ooh": (43, 81), "voice_aah": (43, 81), "voice_air": (48, 84),
 }
 INCLUDE = {"strings": "orchestra", "brass": "orchestra", "timpani": "orchestra", "synth": "electronic",
-           "electronic": "electronic", "kit": "drumkit", "band": "band"}
+           "electronic": "electronic", "kit": "drumkit", "band": "band", "gtr": "guitars", "voice": "voices"}
+
+# The sampled palettes of the sonosamples repository, used with --sonosamples:
+# GM program -> instrument. Ranges and palettes are read from the checkout.
+SAMPLED = {
+    0: "piano", 1: "piano", 2: "piano", 3: "piano_upright", 4: "fm_piano", 5: "fm_piano",
+    6: "harpsichord", 7: "fm_clav", 8: "glockenspiel", 9: "glockenspiel", 10: "glockenspiel",
+    11: "vibraphone", 12: "marimba", 13: "xylophone", 14: "tubular_bells", 15: "dan_tranh",
+    16: "organ", 17: "organ", 18: "organ", 19: "organ", 20: "organ_soft", 21: "harmonica",
+    22: "harmonica", 23: "organ_soft", 40: "violin_solo", 46: "harp", 59: "trumpet_muted",
+    64: "saxello", 65: "saxello", 66: "sax_tenor", 67: "sax_tenor", 68: "oboe", 69: "oboe",
+    70: "bassoon", 71: "clarinet", 72: "piccolo", 73: "flute", 74: "recorder", 75: "flute",
+    76: "ocarina", 77: "flute", 78: "ocarina", 79: "ocarina", 107: "dan_tranh", 108: "kalimba",
+    112: "glockenspiel",
+}
+# Filled by load_sonosamples: instrument -> palette file, for the includes.
+SAMPLED_INC = {}
+
+
+def load_sonosamples(root):
+    """Read each palette's instruments and the key range its map covers."""
+    for inc in sorted(glob.glob(os.path.join(root, "instruments", "*.inc"))):
+        for line in open(inc):
+            w = line.split()
+            if len(w) < 3 or w[0] != "inst":
+                continue
+            SAMPLED_INC[w[1]] = inc
+            sfz = next((x[4:] for x in w if x.startswith("sfz=")), None)
+            if sfz:
+                text = open(os.path.join(os.path.dirname(inc), sfz)).read()
+                lo = [int(k) for k in re.findall(r"lokey=(\d+)", text)]
+                hi = [int(k) for k in re.findall(r"hikey=(\d+)", text)]
+                if lo and hi:
+                    RANGES.setdefault(w[1], (min(lo), max(hi)))
 
 
 def by_register(pitch, table):
@@ -146,11 +183,14 @@ def instrument(program, pitch):
     """The library instrument nearest a GM program. The library is an
     orchestra and a synth: a guitar, a piano or a flute is a stand-in."""
     p = program
+    if SAMPLED_INC and SAMPLED.get(p) in SAMPLED_INC:
+        return SAMPLED[p]
     if p <= 7:   return "band_piano"
     if p <= 15:  return "synth_glass"          # chromatic percussion
     if p <= 23:  return "synth_pad"            # organs
-    if p <= 28:  return "band_clav"            # clean guitars
-    if p <= 31:  return "synth_lead"           # overdrive, distortion
+    if p == 28:  return "gtr_mute"             # muted
+    if p <= 27 or p == 31: return "gtr_clean"  # nylon, steel, jazz, clean; harmonics
+    if p <= 30:  return "gtr_power"            # overdrive, distortion
     if p <= 37:  return "band_bass"
     if p <= 39:  return "synth_bass"
     if p == 40:  return "strings_high"
@@ -162,7 +202,10 @@ def instrument(program, pitch):
     if p == 46:  return "synth_glass"          # harp
     if p == 47:  return "timpani"
     if p <= 51:  return by_register(pitch, STRINGS)
-    if p <= 55:  return "synth_pad"            # voices
+    if p == 52:  return "voice_aah"
+    if p == 53:  return "voice_ooh"
+    if p == 54:  return "voice_air"
+    if p == 55:  return "synth_pad"            # orchestra hit
     if p in (56, 59): return "brass_trumpets"
     if p == 57:  return "brass_trombones"
     if p == 58:  return "brass_low"
@@ -176,6 +219,17 @@ def instrument(program, pitch):
 
 # GM percussion key -> [(instrument, pitch, length in beats, velocity scale)]
 def drum(key):
+    if "ac_kit" in SAMPLED_INC:               # the sampled kits play GM keys as they are
+        if key in (35, 36):  return [("ac_kick", "A1", 0.4, 1.0)]
+        if key in (37, 38, 40, 42, 44, 45, 46, 47, 49, 51): return [("ac_kit", str(key), 1.0, 1.0)]
+        if key in (41, 43): return [("ac_kit", "45", 1.0, 1.0)]
+        if key in (48, 50): return [("ac_kit", "47", 1.0, 1.0)]
+        if key in (52, 55, 57): return [("ac_kit", "49", 1.5, 0.9)]
+        if key in (53, 59): return [("ac_kit", "51", 1.0, 0.8)]
+        if key == 39:    return [("kit_clap", "60", 0.3, 1.0)]
+        if key in (54, 56, 60, 61, 62, 63, 64, 70, 73, 74, 75, 76, 81, 83, 84):
+            return [("hand_percussion", str(key), 1.0, 1.0)]
+        return [("hand_percussion", "70", 0.5, 0.8)]
     if key in (35, 36):      return [("kit_kick", "A1", 0.4, 1.0)]
     if key in (38, 40):      return [("kit_snare", "G3", 0.3, 1.0), ("kit_snare_wires", "60", 0.3, 1.0)]
     if key == 37:            return [("kit_snare_wires", "60", 0.12, 0.7)]       # side stick
@@ -239,6 +293,8 @@ def beats(x):
 
 
 def convert(a):
+    if a.sonosamples:
+        load_sonosamples(os.path.abspath(a.sonosamples))
     tokens = open(a.tokens).read().split()
     head, plan, notes, bars, bar_len = decode(tokens)
     if tokens[-1] != "<EOS>" and not a.keep_last_bar:
@@ -266,8 +322,10 @@ def convert(a):
             used.add(name)
         per_track[trk] = per_track.get(trk, 0) + 1
 
-    includes = ["desk"] + [f for f in ("orchestra", "electronic", "drumkit", "band")
-                           if any(INCLUDE[u.split("_")[0]] == f for u in used)]
+    lib = {u for u in used if u not in SAMPLED_INC}
+    includes = ["desk"] + [f for f in ("orchestra", "electronic", "drumkit", "band", "guitars", "voices")
+                           if any(INCLUDE[u.split("_")[0]] == f for u in lib)]
+    sampled = sorted({SAMPLED_INC[u] for u in used if u in SAMPLED_INC})
     ratio = in_key_ratio(head, plan, notes)
     out = [
         "score 1",
@@ -281,7 +339,7 @@ def convert(a):
         f"length {beats(length)}",
         "tail 3",
         "seed 1",
-    ] + [f"include @library/instruments/{f}.inc" for f in includes] + lines
+    ] + [f"include @library/instruments/{f}.inc" for f in includes] + [f"include {f}" for f in sampled] + lines
     open(a.out, "w").write("\n".join(out) + "\n")
     tracks = ", ".join(f"{plan[t]}:{n}" for t, n in sorted(per_track.items()))
     print(f"{a.out}: {bars} bars, {beats(length)} beats, {len(notes)} notes ({tracks}), "
@@ -313,6 +371,8 @@ def main():
     c.add_argument("out")
     c.add_argument("--title", default="Fermata sketch")
     c.add_argument("--keep-last-bar", action="store_true")
+    c.add_argument("--sonosamples", metavar="DIR",
+                   help="a sonosamples checkout: play its sampled palettes where they fit a GM program")
     c.add_argument("--written-pitch", action="store_true", help="leave transposing instruments as generated")
     c.set_defaults(f=convert)
     a = p.parse_args()

@@ -80,9 +80,18 @@ length in 24ths of a quarter, a pitch and one of 16 velocities.
 - **Instruments.** A General MIDI program becomes the nearest instrument
   of the library. Strings, brass and timpani are the sampled orchestra,
   and a string or brass ensemble is split by register across its
-  sections. The library has no guitar, piano or woodwind: those play on
-  the band's and the synth's stand-ins (`band_piano`, `band_clav`,
-  `synth_lead`). A drum track plays the drum machine.
+  sections. Guitars play the synth guitars (`guitars.inc`) and choir
+  programs the synth voices (`voices.inc`). The library has no sampled
+  piano or woodwind: those play on the band's and the synth's stand-ins
+  (`band_piano`, `synth_glass`, `synth_lead`). A drum track plays the
+  drum machine.
+- **`--sonosamples DIR`** points at a checkout of
+  [sonosamples](https://github.com/chussenot/sonosamples): pianos,
+  harpsichord, organs, mallets, harp, solo violin, muted trumpet, saxes,
+  woodwinds and a few world instruments then play its sampled palettes,
+  and a drum track plays its acoustic kit and hand percussion on their
+  General MIDI keys. The score includes those palettes by absolute path,
+  so it plays only where that checkout is.
 - **Drum keys are lowered by one.** This checkpoint writes them one too
   high (its card's known issues). Lowered, a track reads as a kit: kick,
   snare, closed hat.

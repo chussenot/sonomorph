@@ -152,6 +152,9 @@ The owner's to take; each bead that depends on one says so.
 Git LFS (57 MB for all nine); the grand piano is VCSL's Kawai grand
 at two layers, 8 MB. The 26 MB already
 in `library/samples/` stays here, so no consumer's include breaks.
+The Fermata map (`sono-baj.5`) uses `guitars.inc` and `voices.inc` by
+default and the sampled palettes only behind `--sonosamples DIR`, so
+`examples/fermata/` keeps playing from this repository alone.
 
 1. **CC0 only, or CC BY too?** (`sono-baj.1`) CC0 keeps every render free of
    conditions. CC BY would admit the Salamander piano, which is better
