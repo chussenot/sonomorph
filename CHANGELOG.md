@@ -15,6 +15,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
   until CC0 samples exist). `tests/synth_palettes.rs` renders every
   instrument and checks it sounds and does not clip. Existing renders are
   unchanged (docs/instrument-palettes.md, epic sono-baj).
+- Nine sampled palettes, 42 instruments, in the separate
+  [sonosamples](https://github.com/chussenot/sonosamples) repository
+  (CC0, Git LFS, 57 MB): keys, mallets, woodwinds, drums,
+  hand_percussion, soloists, electric_keys, reeds, world. Scores include
+  them after `desk.inc` by path. `tests/sonosamples_palettes.rs` renders
+  every instrument when `SONOSAMPLES` names a checkout, and skips
+  otherwise.
 - `scripts/fermata2score.py`: samples a multi-track piece from the
   [Fermata-0.2B-v1](https://huggingface.co/haster/Fermata-0.2B-v1)
   symbolic-music model on a CPU and writes it as a `.score` on the

@@ -147,6 +147,12 @@ library from 26 to about 68 MB. All of it, about 80 MB.
 
 The owner's to take; each bead that depends on one says so.
 
+**Taken** (December 2026): CC0 only; the sampled palettes live in
+[chussenot/sonosamples](https://github.com/chussenot/sonosamples) with
+Git LFS (57 MB for all nine); the grand piano is VCSL's Kawai grand
+at two layers, 8 MB. The 26 MB already
+in `library/samples/` stays here, so no consumer's include breaks.
+
 1. **CC0 only, or CC BY too?** (`sono-baj.1`) CC0 keeps every render free of
    conditions. CC BY would admit the Salamander piano, which is better
    than VCSL's, at the price of an attribution line in every game that
