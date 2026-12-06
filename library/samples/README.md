@@ -4,6 +4,9 @@ A ~25 MB subset of [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2
 (CC0 1.0): the sampled half of the advanced engine's instrument library
 (`../README.md`), curated for BRYX's orchestral score.
 
+**Frozen:** no new instruments here; new sampled palettes go to
+[sonosamples](https://github.com/chussenot/sonosamples).
+
 - `strings/`, `brass/`, `percussion/`: 16-bit mono 44.1 kHz FLAC.
 - `*.sfz`: one instrument each, in the SFZ subset the engine reads:
   `<region>` lines with `sample`, `lokey`/`hikey`, `pitch_keycenter`,
