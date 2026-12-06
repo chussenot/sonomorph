@@ -13,8 +13,8 @@ include @library/instruments/guitars.inc
 
 # The lead: one string at a time (mono), sliding between legato notes,
 # vibrato after a quarter second, through its own hotter amp.
-bus lead_amp gain=-6 amp=0.95 hpf=110 peak=800:0.7:-2 peak=2000:0.9:5 lpf=4400 send=echo:-14 send=hall:-18
-inst gtr_lead synth bus=lead_amp gain=-6 pan=0.05 wave=saw mono=1 glide=0.04 filter=lp cutoff=5000 attack=0.002 decay=0.6 sustain=0.8 release=0.12 lfo1=sine:5.6:0.3 lfo1_pitch=22
+bus lead_amp gain=-6 amp=0.95 cab=4x12 hpf=110 send=echo:-14 send=hall:-18
+inst gtr_lead synth bus=lead_amp gain=-2 pan=0.05 wave=pluck pluck_decay=9 pluck_bright=0.55 pluck_pos=0.12 pickup=0.08 pick=0.25 pick_time=0.004 mono=1 glide=0.04 attack=0.001 decay=1 sustain=1 release=0.08 lfo1=sine:5.6:0.3 lfo1_pitch=22
 ramp gtr_lead.pitch 10.08 10.4 0 200 smooth
 ramp gtr_lead.pitch 11.48 11.5 200 0
 ramp gtr_lead.pitch 18.08 18.4 0 200 smooth

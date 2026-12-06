@@ -9,6 +9,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- A plucked string, `wave=pluck` (extended Karplus-Strong: `pluck_decay=`,
+  `pluck_bright=`, `pluck_pos=`, `pickup=`), that bends with glide, pitch
+  ramps and vibrato; a pick burst on any synth (`pick=`, `pick_time=`);
+  a guitar cabinet after a bus's amp (`cab=4x12|1x12`). Patches without
+  them render as before (`tests/pluck.rs`). The guitars in `guitars.inc`
+  are now plucked strings through an amp and a 4x12, and
+  `examples/guitar/solo.score` is a 16-bar solo to hear them.
 - A bus amp, `amp=<drive 0..1>`: the summed bus is distorted before its
   EQ, so chords distort together as through a guitar amp
   (`tests/bus_amp.rs`). Buses without it render as before.
