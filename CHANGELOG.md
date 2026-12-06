@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/fermata2score.py`: samples a multi-track piece from the
+  [Fermata-0.2B-v1](https://huggingface.co/haster/Fermata-0.2B-v1)
+  symbolic-music model on a CPU and writes it as a `.score` on the
+  library's instruments. Two pieces made with it are under
+  `examples/fermata/`, and a test renders them. See
+  [Scores from a model](docs/fermata.md). Nothing in the crate changes.
+
 ## [0.4.1] - 2026-12-05
 
 ### Fixed

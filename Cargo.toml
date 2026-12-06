@@ -55,6 +55,10 @@ name = "docs"
 required-features = ["render"]
 
 [[test]]
+name = "fermata_examples"
+required-features = ["render-advanced"]
+
+[[test]]
 name = "studio_probes"
 required-features = ["render-advanced"]
 
