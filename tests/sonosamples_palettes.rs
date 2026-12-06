@@ -90,3 +90,41 @@ fn every_sampled_palette_instrument_sounds_without_clipping() {
         }
     }
 }
+
+/// guitar_cabinets.inc re-voices guitars.inc's amp bus with a recorded
+/// cabinet: the power chord still sounds, stays under full scale, and is
+/// no longer the modelled cabinet's.
+#[test]
+fn the_recorded_cabinet_re_voices_the_guitars() {
+    let Ok(root) = std::env::var("SONOSAMPLES") else {
+        eprintln!("SONOSAMPLES unset: recorded cabinets not checked");
+        return;
+    };
+    let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/library/instruments");
+    let dir = std::env::temp_dir().join(format!("sono-cabinets-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let render = |name: &str, extra: &str| {
+        let f = dir.join(format!("{name}.score"));
+        std::fs::write(
+            &f,
+            format!(
+                "score 1\nlength 2\ntail 0.5\ninclude {lib}/desk.inc\ninclude {lib}/guitars.inc\n\
+                 {extra}note 0 2 gtr_power 40 110\nnote 0 2 gtr_power 47 100\n"
+            ),
+        )
+        .unwrap();
+        render_score(f.to_str().unwrap(), Some(48_000))
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+            .frames()
+            .to_vec()
+    };
+    let model = render("model", "");
+    let ir = render(
+        "ir",
+        &format!("include {root}/instruments/guitar_cabinets.inc\n"),
+    );
+    let peak = ir.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    assert!(peak > 0.01, "silent: peak {peak}");
+    assert!(peak < 1.0, "clips: peak {peak}");
+    assert_ne!(model, ir, "the recorded cabinet changed nothing");
+}

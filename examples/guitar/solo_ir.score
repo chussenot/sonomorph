@@ -1,0 +1,9 @@
+score 1
+title Solo in A minor, recorded cabinets
+# solo.score through recorded 4x12 cabinets in place of the modelled one:
+# the lead through an SM57 on a Vintage 30, the rhythm through
+# sonosamples' guitar_cabinets.inc. Needs a sonosamples checkout (with its
+# LFS files) next to this repository's: ../sonosamples from its root.
+include solo.score
+include ../../../sonosamples/instruments/guitar_cabinets.inc
+bus lead_amp gain=-9.5 amp=0.95 cab_ir=../../../sonosamples/samples/cabinets/jester_brutal/cookie_monster.flac hpf=110 send=echo:-14 send=hall:-18
