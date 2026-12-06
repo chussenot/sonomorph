@@ -9,6 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html); in
 
 ### Added
 
+- A bus amp, `amp=<drive 0..1>`: the summed bus is distorted before its
+  EQ, so chords distort together as through a guitar amp
+  (`tests/bus_amp.rs`). Buses without it render as before.
+  `guitars.inc` plays `gtr_power` and `gtr_mute` through one, as saws,
+  and `fermata2score.py` voices them as power chords (root, fifth,
+  octave); `examples/fermata/rock.score` is regenerated.
 - Five synth palettes in the library, 39 instruments, no samples:
   `sfx.inc` (game effects), `chip.inc` (8-bit voices), `beats.inc`
   (electronic genre voices), `guitars.inc` and `voices.inc` (stand-ins

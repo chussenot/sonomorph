@@ -167,6 +167,10 @@ def load_sonosamples(root):
                     RANGES.setdefault(w[1], (min(lo), max(hi)))
 
 
+# Played as power chords (root, fifth, octave): the amp distorts them together.
+POWER = {"gtr_power", "gtr_mute"}
+
+
 def by_register(pitch, table):
     for floor, name in table:
         if pitch >= floor:
@@ -318,7 +322,11 @@ def convert(a):
         else:
             name = instrument(plan[trk], pitch)
             dur = min(dur, length - start + bar_len)      # a runaway duration
-            lines.append(f"note {beats(start)} {beats(dur)} {name} {fold(pitch, name)} {vel}")
+            root = fold(pitch, name)
+            lines.append(f"note {beats(start)} {beats(dur)} {name} {root} {vel}")
+            if name in POWER:   # a power chord: the fifth and the octave above, softer
+                for up, scale in ((7, 0.85), (12, 0.7)):
+                    lines.append(f"note {beats(start)} {beats(dur)} {name} {root + up} {round(vel * scale)}")
             used.add(name)
         per_track[trk] = per_track.get(trk, 0) + 1
 

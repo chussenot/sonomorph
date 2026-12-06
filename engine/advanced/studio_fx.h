@@ -198,4 +198,19 @@ void st_limiter_free(StLimiter *lm);
 void st_limiter_process(StLimiter *lm, float *l, float *r, int n);
 int st_limiter_latency(const StLimiter *lm);
 
+/* SONOMORPH: an amp. The summed bus is tightened (a one-pole high-pass
+ * at 110 Hz, as a guitar amp's input does), driven into an asymmetric
+ * tanh at up to +40 dB at twice the rate, and DC-blocked. Chords distort
+ * as one signal, so their notes beat against each other as through a
+ * real amp. Follow it with the bus EQ, which acts as the cabinet. */
+typedef struct {
+    float pre, out;          /* drive gain into the shaper; output level */
+    float hp_a, hp_x, hp_y[2], hp_xl[2];
+    float dc_a, dc_x[2], dc_y[2];
+    float prev[2];           /* the last input, for the 2x interpolation */
+} StAmp;
+
+void st_amp_init(StAmp *a, float rate, float drive);
+void st_amp_process(StAmp *a, float *l, float *r, int n);
+
 #endif
